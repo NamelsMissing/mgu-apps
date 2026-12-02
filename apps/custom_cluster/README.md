@@ -1,4 +1,22 @@
-# Custom Cluster 0.7.2 — BMW G21 / MGU iDrive 7
+# Custom Cluster 0.8.0 — BMW G21 / MGU iDrive 7
+
+
+## 0.8.0 — Live Cockpit in any colour, ambient light, also while driving
+
+After the owner's reference video (a G2x Live Cockpit with the whole scale in one changing colour).
+
+**New layout *Live Cockpit*.** BMW's angular G2x dial outline, open towards the map, everything in one colour with a neon glow: outline, ticks every 10 km/h / 500 rpm, labels every 20 km/h / 1000 rpm, the big digital speed with its unit and the long rule under it on the left; the big gear (P R N D / D1..D8) with the rule and the RPM on the right. The band from 0 to the value is the colour lifted towards white. Plates are black. The centre stays free for Waze / BMW map / lyrics. Outline rounded (Chaikin) and resampled to 24 equal segments, so the band and the labels follow the arc length. Original artwork, no BMW logo.
+
+**Colour from the ambient light.** *Color source → Follow ambient lighting.* The car reports only the BMW menu slot (`ComfortFunctionIuK.statusAmbientLightInteriorColour` → `FARBAUSWAHL_1..12`, read-only, polled every 5 s and on change), not RGB. Each slot has a colour in **Settings → Ambient colours** (defaults: 1 orange, 2 bronze, 3 yellow, 4 mint, 5 blue, 6 violet, 7 red, 8 ice blue, 9 white, 10 coral, 11 green, 12 pink — a guess; set them to what your car shows). A change recolours the shown layout in place. The main page shows the current slot.
+
+**Also while driving (new *Show layout in KOMBI automatically → Always*).** The layout stays on when you drive off and the app's speed replaces BMW's speedometer. Guards:
+- speed and RPM must be at most 4.5 s old (getter heartbeat now every 3 s, plus change notifications), otherwise everything is released at once and BMW's own cluster is back; it returns 3 s after fresh data;
+- if the KOMBI display service disappears (the 0.7.1 restart), it is released and stays off until the app restarts;
+- no needle sweep while moving; warning lights row and BMW's bottom strip stay free;
+- the speed is the car's speed signal (centre of gravity), which reads a few % below BMW's speedometer (BMW's reads high by law);
+- *Automatically while parked* behaves as before; a manual *Test KOMBI* still needs P.
+
+**Not verified on the car:** the new layout on the KOMBI, the ambient slot signal on this car, how fresh speed/RPM really arrive while driving, KOMBI load from 4 readout updates per second while driving. Try it parked first; switch the automatic mode off if anything looks wrong.
 
 
 ## 0.7.2 — fixes after the first car test (29.11.2026)

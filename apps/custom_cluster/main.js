@@ -51,7 +51,7 @@ mgu.run({
                 if (typeof baseLog[level] === 'function') baseLog[level].apply(baseLog, args);
             };
         });
-        const car = new Car(Object.assign({}, ctx, { log }), ['rpm', 'speed', 'temps', 'gear'], { pollMs: 5000 });
+        const car = new Car(Object.assign({}, ctx, { log }), ['rpm', 'speed', 'temps', 'gear'], { pollMs: 3000 }); // 3 s getter heartbeat: driving mode needs fresh speed/RPM
         const cluster = new ClusterLayers(log);
         cluster.setTraceSink((line) => {
             // tracePanel already carries a UTC timestamp: avoid printing it twice.
@@ -142,7 +142,11 @@ mgu.run({
                 colorBrightness: settings.get('colorBrightness'), cycleSeconds: settings.get('cycleSeconds'),
                 wazeMap: settings.get('wazeMap'),
                 enablePanelTests: !!settings.get('enablePanelTests'),
-                kombiAuto: settings.get('kombiAuto') === 'parked' ? 'parked' : 'off',
+                kombiAuto: ['parked', 'always'].indexOf(settings.get('kombiAuto')) >= 0 ? settings.get('kombiAuto') : 'off',
+                ambient1: settings.get('ambient1'), ambient2: settings.get('ambient2'), ambient3: settings.get('ambient3'),
+                ambient4: settings.get('ambient4'), ambient5: settings.get('ambient5'), ambient6: settings.get('ambient6'),
+                ambient7: settings.get('ambient7'), ambient8: settings.get('ambient8'), ambient9: settings.get('ambient9'),
+                ambient10: settings.get('ambient10'), ambient11: settings.get('ambient11'), ambient12: settings.get('ambient12'),
                 gearDisplay: ['selector', 'gear_estimate'].indexOf(settings.get('gearDisplay')) >= 0 ? settings.get('gearDisplay') : 'gear',
                 coverOriginal: settings.get('coverOriginal') !== false,
                 intro: 'off', // 0.7.2: disabled after the KOMBI restart in 0.7.1
@@ -165,6 +169,20 @@ mgu.run({
         car.onSample((d) => { previewData = d; if (!d.demo) cluster.sample(d); });
         // Driving mode (read-only FES) for colour "Follow driving mode". Optional:
         // without it the colour stays Comfort.
+        // Ambient light colour slot (read-only) for colour "Follow ambient lighting".
+        // The car reports the BMW menu slot FARBAUSWAHL_1..12, not RGB.
+        let ambientName = 'unavailable';
+        if (ctx.signals && typeof ctx.signals.watch === 'function') {
+            Promise.resolve().then(() => ctx.signals.watch('de.bmw.infotainment.misc.ComfortFunctionIuK', '1', {
+                statusAmbientLightInteriorColour: (value) => {
+                    const raw = value && value.statusMenuAmbientePanoramicRoofInteriorLighting;
+                    const m = /^FARBAUSWAHL_(\d+)$/.exec(String(raw)), n = m ? Number(m[1]) : Number(raw);
+                    const slot = Number.isInteger(n) && n >= 1 && n <= 12 ? n : null;
+                    ambientName = slot ? 'slot ' + slot : 'unknown';
+                    cluster.setAmbientSlot(slot);
+                },
+            }, log, { pollMs: 5000 })).catch((e) => log.warn('Ambient colour: ' + (e && e.message || e)));
+        }
         let driveModeName = 'unavailable';
         if (ctx.signals && typeof ctx.signals.watch === 'function') {
             const modeOf = (value) => {
@@ -443,13 +461,16 @@ mgu.run({
                 const layout=settings.get('layout');
                 const activeOptions={accent:settings.get('accent'), colorMode:settings.get('colorMode'),
                     rgbRed:settings.get('rgbRed'),rgbGreen:settings.get('rgbGreen'),rgbBlue:settings.get('rgbBlue'),
-                    colorBrightness:settings.get('colorBrightness'),driveMode:st.driveMode,cycleSeconds:settings.get('cycleSeconds'),
+                    colorBrightness:settings.get('colorBrightness'),driveMode:st.driveMode,ambientSlot:st.ambientSlot,cycleSeconds:settings.get('cycleSeconds'),
                     sixwbTheme:settings.get('sixwbTheme'),sixwbColorSource:settings.get('sixwbColorSource')};
+                for(let n=1;n<=12;n++)activeOptions['ambient'+n]=settings.get('ambient'+n);
                 const color=colorHex(layout==='sixwb'?resolve6WBColor(activeOptions,Date.now()):resolveColor(activeOptions,Date.now()));
                 const data=Object.assign({},previewData||{},{gearMode:settings.get('gearDisplay')});
                 renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Waze: '+waze.status,
-                    driveMode:DRIVE_NAMES[driveModeName]||driveModeName,
-                    intro:'intro off · '+(settings.get('needleSweep')===false?'no sweep':'sweep'),
+                    colorSource:settings.get('colorMode')==='ambient'?['Ambient light',ambientName]:
+                        settings.get('colorMode')==='drive'?['Driving mode',DRIVE_NAMES[driveModeName]||driveModeName]:
+                        ['Colour source',settings.get('colorMode')==='cycle'?'colour cycle':settings.get('colorMode')==='rgb'?'custom RGB':'palette'],
+                    autoMode:{off:'manual test only',parked:'automatic, parked',always:'automatic, also driving'}[settings.get('kombiAuto')]||'manual test only',
                     testNotice,sixwbTheme:sixwbThemeOf(activeOptions)});
                 await ui.image('MAIN_GFX',cv);
                 lastUiError='';

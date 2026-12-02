@@ -11,7 +11,24 @@ const PALETTE = {
     amber: [1.00, 0.58, 0.16],
     ice: [0.75, 0.92, 1.00],
     white: [1.00, 1.00, 1.00],
+    blue: [0.20, 0.36, 1.00],
+    violet: [0.42, 0.32, 1.00],
+    teal: [0.13, 0.88, 0.78],
+    mint: [0.42, 0.98, 0.70],
+    yellow: [1.00, 0.86, 0.22],
+    bronze: [0.82, 0.50, 0.25],
+    coral: [1.00, 0.36, 0.42],
 };
+/**
+ * Ambient light (colorMode 'ambient', 0.8.0): the car reports only the BMW
+ * menu slot FARBAUSWAHL_1..12, not RGB. Each slot maps to a palette colour;
+ * these defaults are a guess and can be changed per slot in the settings.
+ */
+const AMBIENT_DEFAULT = ['orange', 'bronze', 'yellow', 'mint', 'blue', 'violet', 'red', 'ice', 'white', 'coral', 'green', 'pink'];
+function ambientKey(o, slot) {
+    const k = o && o['ambient' + slot];
+    return PALETTE[k] ? k : AMBIENT_DEFAULT[slot - 1];
+}
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const numeric = (v, fallback) => (typeof v === 'number' && isFinite(v) ? v : fallback);
 function hsv(h, s, v) {
@@ -31,7 +48,10 @@ function driveTheme(mode) { return mode === 'sport' || mode === 'eco' ? mode : '
 function resolveColor(options, now) {
     const o = options || {};
     let rgb;
-    if (o.colorMode === 'drive') {
+    if (o.colorMode === 'ambient') {
+        const slot = Number(o.ambientSlot);
+        rgb = slot >= 1 && slot <= 12 ? PALETTE[ambientKey(o, slot)] : PALETTE[o.accent] || PALETTE.m;
+    } else if (o.colorMode === 'drive') {
         rgb = DRIVE_COLORS[driveTheme(o.driveMode)];
     } else if (o.colorMode === 'rgb') {
         rgb = [o.rgbRed, o.rgbGreen, o.rgbBlue].map((v) => clamp(numeric(v, 0), 0, 255) / 255);
@@ -53,6 +73,11 @@ function resolve6WBColor(options, now) {
 }
 /** 6WB theme actually shown: a fixed choice, or the driving mode ('drive'). */
 function sixwbThemeOf(o) { return o && o.sixwbTheme === 'drive' ? driveTheme(o.driveMode) : (o && o.sixwbTheme) || 'comfort'; }
+/** True when the instrument colour follows the ambient light slot. */
+function followsAmbient(o) {
+    if (!o) return false;
+    return o.layout === 'sixwb' ? o.sixwbColorSource === 'studio' && o.colorMode === 'ambient' : o.colorMode === 'ambient';
+}
 /** True when the instrument colour depends on the driving mode. */
 function followsDriveMode(o) {
     if (!o) return false;
@@ -62,4 +87,4 @@ function followsDriveMode(o) {
 function colorHex(rgba) {
     return '#' + rgba.slice(0, 3).map((v) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
 }
-module.exports = { PALETTE, DRIVE_COLORS, hsv, resolveColor, resolve6WBColor, colorHex, driveTheme, sixwbThemeOf, followsDriveMode };
+module.exports = { AMBIENT_DEFAULT, ambientKey, followsAmbient, PALETTE, DRIVE_COLORS, hsv, resolveColor, resolve6WBColor, colorHex, driveTheme, sixwbThemeOf, followsDriveMode };

@@ -1,8 +1,8 @@
 {
   "id": "custom_cluster",
   "title": "Custom Cluster",
-  "description": "Experimental KOMBI layouts while parked: needle sweep, smooth gauges, driving-mode colours, live preview, diagnostics and crash guard. Start-up intro disabled.",
-  "version": "0.7.2",
+  "description": "Own KOMBI layouts (Live Cockpit in any colour, G21, 6WB, ...): colour from the ambient light, driving mode or palette; parked or also while driving; live preview, diagnostics and crash guard.",
+  "version": "0.8.0",
   "vendor": "custom",
   "loggingId": "OAQ7",
   "iconGlyph": "CC",
@@ -21,6 +21,10 @@
     "de.bmw.infotainment.drivingexcitement.FES": {
       "_optional": "Read the driving mode for the instrument colour; read-only",
       "statusFESVehicleDynamicSwitchHMI": "rs"
+    },
+    "de.bmw.infotainment.misc.ComfortFunctionIuK": {
+      "_optional": "Read the ambient light colour slot for the instrument colour; read-only",
+      "statusAmbientLightInteriorColour": "rs"
     }
   },
   "screens": [
@@ -62,6 +66,10 @@
         [
           "stock",
           "BMW original (unchanged)"
+        ],
+        [
+          "cockpit",
+          "Live Cockpit (one colour, BMW style)"
         ],
         [
           "sixwb",
@@ -142,6 +150,10 @@
         [
           "parked",
           "Automatically while parked in P (no menu needed)"
+        ],
+        [
+          "always",
+          "Always - also while driving (speed from the app)"
         ]
       ]
     },
@@ -219,6 +231,10 @@
       "default": "palette",
       "options": [
         [
+          "ambient",
+          "Follow ambient lighting"
+        ],
+        [
           "drive",
           "Follow driving mode (Comfort / Sport / ECO PRO)"
         ],
@@ -233,6 +249,966 @@
         [
           "cycle",
           "Automatic color cycle"
+        ]
+      ]
+    },
+    {
+      "key": "ambient1",
+      "label": "Ambient colour 1 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "orange",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient2",
+      "label": "Ambient colour 2 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "bronze",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient3",
+      "label": "Ambient colour 3 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "yellow",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient4",
+      "label": "Ambient colour 4 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "mint",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient5",
+      "label": "Ambient colour 5 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "blue",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient6",
+      "label": "Ambient colour 6 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "violet",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient7",
+      "label": "Ambient colour 7 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "red",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient8",
+      "label": "Ambient colour 8 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "ice",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient9",
+      "label": "Ambient colour 9 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "white",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient10",
+      "label": "Ambient colour 10 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "coral",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient11",
+      "label": "Ambient colour 11 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "green",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
+        ]
+      ]
+    },
+    {
+      "key": "ambient12",
+      "label": "Ambient colour 12 → instrument colour",
+      "group": "Ambient colours",
+      "type": "choice",
+      "default": "pink",
+      "when": {
+        "colorMode": "ambient"
+      },
+      "options": [
+        [
+          "orange",
+          "Orange"
+        ],
+        [
+          "bronze",
+          "Bronze"
+        ],
+        [
+          "yellow",
+          "Yellow"
+        ],
+        [
+          "mint",
+          "Mint"
+        ],
+        [
+          "blue",
+          "Blue"
+        ],
+        [
+          "violet",
+          "Violet"
+        ],
+        [
+          "red",
+          "Red"
+        ],
+        [
+          "ice",
+          "Ice blue"
+        ],
+        [
+          "white",
+          "White"
+        ],
+        [
+          "coral",
+          "Coral"
+        ],
+        [
+          "green",
+          "Green"
+        ],
+        [
+          "pink",
+          "Pink"
+        ],
+        [
+          "m",
+          "M blue"
+        ],
+        [
+          "cyan",
+          "Cyan"
+        ],
+        [
+          "purple",
+          "Purple"
+        ],
+        [
+          "amber",
+          "Amber"
+        ],
+        [
+          "teal",
+          "Teal"
         ]
       ]
     },

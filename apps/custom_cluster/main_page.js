@@ -17,7 +17,7 @@ const { PANEL_TEST_MS } = require('./cluster_layers.js');
 const KW = 1920, KH = 720;
 const MINI = { x: 24, y: 52, w: 1056, h: 396 };        // 1920x720 at 0.55
 const S = MINI.w / KW;
-const NAMES = { stock: 'BMW original', sixwb: 'BMW 6WB', oem: 'G21 OEM-style', g80: 'G80-inspired',
+const NAMES = { cockpit: 'Live Cockpit', stock: 'BMW original', sixwb: 'BMW 6WB', oem: 'G21 OEM-style', g80: 'G80-inspired',
     sport: 'M Sport', classic: 'Classic', minimal: 'Minimal digital' };
 const GREEN = '#2fd27a', MAGENTA = '#ff4fc3';
 
@@ -41,7 +41,7 @@ function drawMiniature(cv, t, m) {
     }
     // Cover plates with the accent light edge that frames the map window.
     L.COVERS.forEach(c => {
-        cv.roundRect(kx(c.x), ky(c.y), c.w * S, c.h * S, 14, '#0a1018');
+        cv.roundRect(kx(c.x), ky(c.y), c.w * S, c.h * S, 14, layout === 'cockpit' ? '#000000' : '#0a1018');
         const ex = c.inner === 'right' ? kx(c.x + c.w) - 3 : kx(c.x) + 1;
         cv.gradientRect(ex, ky(c.y + 70), 2, (c.h - 140) * S, [[0, accentHex + '00'], [0.5, accentHex + 'b0'], [1, accentHex + '00']]);
     });
@@ -69,8 +69,8 @@ function drawMiniature(cv, t, m) {
         L.paintFace(L.scaled(cv, size / L.U, x, y), layout, side, accentHex);
         const v = m.data[side.key];
         if (typeof v === 'number' && Number.isFinite(v))
-            L.drawProgress(cv, layout, side, L.fraction(layout, side, v), x, y, size / L.U, accentHex);
-        L.paintReadout(L.scaled(cv, b.w * S / 160, x + b.dx * S, y + b.dy * S), side, m.data, accentHex);
+            L.drawProgress(cv, layout, side, L.fraction(layout, side, v), x, y, size / L.U, L.bandHex(layout, accentHex));
+        L.paintReadout(L.scaled(cv, b.w * S / 160, x + b.dx * S, y + b.dy * S), side, m.data, accentHex, layout);
     });
 }
 
@@ -107,8 +107,9 @@ function renderMainPage(cv, t, G, m) {
     // Card 1: may the KOMBI show it right now?
     const X = 1100, W = 476;
     card(cv, t, X, 52, W, 150, 'KOMBI SAFE');
-    cv.text(st.parked ? 'Ready' : 'Not now', X + 18, 114, 32, st.parked ? GREEN : t.warn, { font: 'bold' });
-    cv.text(String(st.testGuard || '').replace(/^Ready: /, '').slice(0, 44), X + 18, 140, 16, t.dim);
+    const ok = st.drivingAllowed ? st.allowed : st.parked;
+    cv.text(ok ? (st.parked ? 'Ready' : 'Ready · driving') : 'Not now', X + 18, 114, 32, ok ? GREEN : t.warn, { font: 'bold' });
+    cv.text(String((st.drivingAllowed ? st.autoGuard : st.testGuard) || '').replace(/^Ready: /, '').slice(0, 44), X + 18, 140, 16, t.dim);
     const speed = st.speedKmh == null ? '-' : Math.round(st.speedKmh) + ' km/h';
     const rpm = st.engineRpm == null ? '-' : Math.round(st.engineRpm) + ' rpm';
     cv.text('Selector ' + (st.gearLabel || st.gearPosition || '?') + '   ·   ' + speed + '   ·   ' + rpm, X + 18, 168, 18, t.text);
@@ -120,7 +121,7 @@ function renderMainPage(cv, t, G, m) {
     let line = m.testNotice, color = t.text;
     if (st.kombiFault && !inKombi) { line = 'KOMBI restarted during a test'; color = t.warn; }
     else if (intro) { line = 'Start-up intro, then layout'; color = MAGENTA; }
-    else if (inKombi && st.autoRun) { line = 'Shown automatically while parked'; color = GREEN; }
+    else if (inKombi && st.autoRun) { line = st.parked ? 'Shown automatically while parked' : 'Shown while driving'; color = GREEN; }
     else if (inKombi) { line = 'Test active · ' + st.secondsLeft + ' s left'; color = GREEN; }
     else if (st.autoMode === 'parked') line = 'Automatic: ' + String(st.autoReason || 'waiting for P');
     cv.text(String(line).slice(0, 42), X + 18, 266, 21, color, { font: inKombi ? 'bold' : undefined });
@@ -135,12 +136,14 @@ function renderMainPage(cv, t, G, m) {
     cv.text('Colour', X + 18, 388, 18, t.dim);
     cv.text(m.accentHex.toUpperCase(), X + W - 76, 388, 18, t.text, { align: 'right', literal: true });
     cv.roundRect(X + W - 64, 372, 46, 20, 8, m.accentHex);
-    row(cv, t, X + 18, 415, 'Driving mode', m.driveMode);
-    row(cv, t, X + 18, 442, 'Intro · sweep', m.intro);
+    const src = m.colorSource || ['Colour source', '-'];
+    row(cv, t, X + 18, 415, src[0], src[1]);
+    row(cv, t, X + 18, 442, 'KOMBI', m.autoMode || '-');
 
     cv.text('Renderer ' + (st.ready ? 'connected' : 'offline') + '  ·  slot ' + String(st.panelTargetState || '-').slice(0, 30),
         MINI.x, 490, 16, st.ready ? t.dim : t.warn);
-    cv.text('Parked only (P, stopped, fresh data). BMW indicators stay visible.', X + W, 490, 16, t.warn, { align: 'right' });
+    cv.text(st.drivingAllowed ? 'Also while driving: BMW returns when speed data is late. Warning lights stay visible.' :
+        'Parked only (P, stopped, fresh data). BMW indicators stay visible.', X + W, 490, 16, t.warn, { align: 'right' });
     return cv;
 }
 module.exports = { renderMainPage, MINI, NAMES };

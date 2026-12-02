@@ -3,7 +3,7 @@
 // no second RAMSES participant and no reconfiguration of Waze on cluster.
 const { ClusterRender } = require('./cluster_render_client.js');
 const probeShader = require('./panel_probe_shader.js');
-const { PALETTE, resolveColor, resolve6WBColor, colorHex, sixwbThemeOf, followsDriveMode } = require('./cluster_colors.js');
+const { PALETTE, resolveColor, resolve6WBColor, colorHex, sixwbThemeOf, followsDriveMode, followsAmbient } = require('./cluster_colors.js');
 const { GaugeMotion } = require('./gauge_motion.js');
 const Intro = require('./intro_shader.js');
 const Panels = require('./layout_panels.js');
@@ -25,10 +25,13 @@ void main() {
     if (u_kind > 0.5) a = 1.0-smoothstep(0.035,0.055,abs(length(p)-0.34));
     gl_FragColor = vec4(u_color.rgb, a*u_color.a);
 }`;
-const MODES = { stock: 0, sport: 1, classic: 2, minimal: 3, g80: 4, oem: 5, sixwb: 6 };
+const MODES = { stock: 0, sport: 1, classic: 2, minimal: 3, g80: 4, oem: 5, sixwb: 6, cockpit: 7 };
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const PANEL_TEST_MS = 12000;
 const SIGNAL_MAX_AGE_MS = 15000;
+// While driving (kombiAuto 'always', 0.8.0) the speedometer comes from us, so
+// speed and RPM must be much fresher: otherwise BMW's own cluster comes back.
+const DRIVE_MAX_AGE_MS = 4500;
 const PANEL_TARGETS = { panel: true, panel201: true, panel202: true };
 const PANEL_SLOTS = { panel: '203', panel201: '201', panel202: '202' };
 
@@ -120,6 +123,7 @@ class ClusterLayers {
         this.introPlayed = false;   // per app process = per head-unit/car start
         this.animTimer = null;
         this.driveMode = null;
+        this.ambientSlot = null;
         this.disarmReason = 'Off by default';
         this.cr.on('ready', () => {
             this.ready = true;
@@ -289,7 +293,7 @@ class ClusterLayers {
 
     settings(options) {
         const previous = this.options;
-        this.options = Object.assign({}, options, { driveMode: this.driveMode });
+        this.options = Object.assign({}, options, { driveMode: this.driveMode, ambientSlot: this.ambientSlot });
         if (previous.layout !== options.layout && options.layout === 'stock') {
             this.suspended = true; // stock never requests a custom display
         }
@@ -306,7 +310,8 @@ class ClusterLayers {
                  previous.rgbBlue !== options.rgbBlue ||
                  previous.colorBrightness !== options.colorBrightness ||
                  previous.cycleSeconds !== options.cycleSeconds ||
-                 previous.coverOriginal !== options.coverOriginal)))
+                 previous.coverOriginal !== options.coverOriginal ||
+                 [1,2,3,4,5,6,7,8,9,10,11,12].some(n => previous['ambient' + n] !== options['ambient' + n]))))
             this.disarm('Panel settings changed');
         // A changed setting is a new decision: an automatic display may try again.
         this.autoSuppressed = false;
@@ -317,7 +322,7 @@ class ClusterLayers {
             if (this.armedUntil) this.disarm('Invalid or unavailable live vehicle signal');
             return;
         }
-        if (this.armedUntil && (d.speed >= 0.5 || d.stage !== 'P')) {
+        if (this.armedUntil && !this.drivingAllowed() && (d.speed >= 0.5 || d.stage !== 'P')) {
             this.disarm('Vehicle moved or selector left P');
             return;
         }
@@ -347,7 +352,7 @@ class ClusterLayers {
             if (this.armedUntil) { this.disarm('Non-live vehicle data'); this.apply(); }
             return;
         }
-        if (this.armedUntil && (d.stage !== 'P' || !finite(d.speed) || d.speed >= 0.5)) {
+        if (this.armedUntil && (!this.drivingAllowed() || !finite(d.speed)) && (d.stage !== 'P' || !finite(d.speed) || d.speed >= 0.5)) {
             this.data.stage = d.stage;
             this.disarm('Vehicle moved, speed unavailable, or selector left P');
             return;
@@ -372,12 +377,30 @@ class ClusterLayers {
         return true;
     }
     parked() { return this.live() && this.data.stage === 'P' && this.data.speed >= 0 && this.data.speed < 0.5; }
+    /** Setting "Always (also while driving)" chosen and no KOMBI fault in this run. */
+    drivingAllowed() { return this.options.kombiAuto === 'always' && !this.kombiFault; }
+    /** Speed and RPM fresh enough to stand in for BMW's speedometer. */
+    driveLive() {
+        if (!this.live() || Date.now() - this.lastSample > DRIVE_MAX_AGE_MS) return false;
+        const t = this.latestSignalTimes, now = Date.now();
+        if (Object.keys(t).length) return now - t.speed <= DRIVE_MAX_AGE_MS && now - t.rpm <= DRIVE_MAX_AGE_MS;
+        return true;
+    }
+    /** May our layout be on the KOMBI right now? Parked, or driving when allowed with fresh data. */
+    allowed() { return this.parked() || (this.drivingAllowed() && this.driveLive() && this.data.speed >= 0); }
     testGuard() {
         if (!this.lastSample) return 'Waiting for real speed + RPM (no complete sample yet)';
         if (!this.live()) return 'Speed/RPM stale (' + Math.round((Date.now() - this.lastSample) / 1000) + 's)';
         if (this.data.stage !== 'P') return 'Selector ' + (this.data.stage || 'unknown') + ' - P required';
         if (this.data.speed >= 0.5) return 'Vehicle moving (' + this.data.speed.toFixed(1) + ' km/h)';
         return 'Ready: real speed/RPM, stopped, selector P';
+    }
+    /** Like testGuard(), but for the automatic display (driving allowed or not). */
+    autoGuard() {
+        if (!this.drivingAllowed() || this.parked()) return this.testGuard();
+        if (!this.lastSample) return 'Waiting for real speed + RPM';
+        if (!this.driveLive()) return 'Speed/RPM not fresh enough for driving (' + Math.round((Date.now() - this.lastSample) / 1000) + 's)';
+        return 'Ready: live speed/RPM, driving allowed';
     }
     pollStatus(force) {
         if (!this.ready) return;
@@ -415,7 +438,11 @@ class ClusterLayers {
             this.tracePanel('test refused: ' + this.disarmReason);
             return false;
         }
-        if (!this.parked()) { this.disarmReason = this.testGuard(); this.tracePanel('test refused: ' + this.disarmReason); return false; }
+        // Manual test: parked only. Automatic 'always': also while driving with fresh data.
+        if (!(auto && this.options.kombiAuto === 'always' ? this.allowed() : this.parked())) {
+            this.disarmReason = auto ? this.autoGuard() : this.testGuard();
+            this.tracePanel('test refused: ' + this.disarmReason); return false;
+        }
         // Do not stack requests on top of a release with unconfirmed slot state.
         if (this.recoveryRequestedAt && (!this.releaseConfirmed || !this.recoveryStatusAt ||
             Date.now() - this.recoveryStatusAt > 10000)) {
@@ -470,23 +497,23 @@ class ClusterLayers {
      */
     autoTick() {
         const now = Date.now();
-        const wanted = this.options.kombiAuto === 'parked' && MODES[this.options.layout] > 0;
+        const wanted = (this.options.kombiAuto === 'parked' || this.options.kombiAuto === 'always') && MODES[this.options.layout] > 0;
         if (!wanted) {
             if (this.autoRun && this.armedUntil) this.disarm('Automatic KOMBI switched off');
             this.autoRun = false; this.parkedSince = 0; this.autoSuppressed = false;
-            this.autoReason = this.options.kombiAuto === 'parked' ? 'layout is BMW original' : 'off';
+            this.autoReason = this.options.kombiAuto !== 'off' && this.options.kombiAuto ? 'layout is BMW original' : 'off';
             return;
         }
         if (!this.ready) { this.autoReason = 'renderer not connected'; return; }
-        if (!this.parked()) {
+        if (!(this.options.kombiAuto === 'always' ? this.allowed() : this.parked())) {
             this.parkedSince = 0; this.autoSuppressed = false;
             if (!this.armedUntil) this.autoRun = false;
-            this.autoReason = 'waiting: ' + this.testGuard();
+            this.autoReason = 'waiting: ' + this.autoGuard();
             return;
         }
         if (!this.parkedSince) this.parkedSince = now;
         if (this.armedUntil) {
-            if (this.autoRun) { this.armedUntil = now + PANEL_TEST_MS; this.autoReason = 'showing (parked)'; }
+            if (this.autoRun) { this.armedUntil = now + PANEL_TEST_MS; this.autoReason = this.parked() ? 'showing (parked)' : 'showing (driving)'; }
             else this.autoReason = 'manual test running';
             return;
         }
@@ -505,6 +532,7 @@ class ClusterLayers {
         }
         if (now - this.lastAutoTry < 2000) return;
         this.lastAutoTry = now;
+        this.autoRun = true;   // set before arming: apply() inside armPanel() checks it
         this.autoRun = this.armPanel(true);
         if (this.autoRun) { this.autoReason = 'requested'; return; }
         this.autoSuppressed = true;
@@ -523,7 +551,8 @@ class ClusterLayers {
         // version is proven safe on the KOMBI GPU; only intro:'lab' (not in
         // the settings) can still start it, for bench tests.
         const wantIntro = INTRO_LAB && o.intro === 'lab' && !this.introPlayed;
-        let sweepAt = o.needleSweep === false ? 0 : now + 150;
+        // No sweep while moving: it would show a wrong speed for 1.4 s.
+        let sweepAt = o.needleSweep === false || !this.parked() ? 0 : now + 150;
         if (wantIntro) {
             const r = Intro.RECT;
             const ref = this.cr.effect({ target: this.activePanelTarget, klass: 'overlay', z: 30,
@@ -575,12 +604,24 @@ class ClusterLayers {
             this.disarm('Animation failed: ' + String(e && e.message || e));
         }
     }
+    /** Ambient light menu slot 1..12 (or null) from ComfortFunctionIuK. */
+    setAmbientSlot(slot) {
+        slot = Number.isInteger(slot) && slot >= 1 && slot <= 12 ? slot : null;
+        if (slot === this.ambientSlot) return;
+        this.ambientSlot = slot;
+        this.options = Object.assign({}, this.options, { ambientSlot: slot });
+        if (this.panelRef && followsAmbient(this.options)) this.recolor('ambient slot ' + (slot || 'unknown'));
+    }
     /** Driving mode from FES (comfort / sport / eco / adaptive / null). */
     setDriveMode(mode) {
         if (mode === this.driveMode) return;
         this.driveMode = mode;
         this.options = Object.assign({}, this.options, { driveMode: mode });
-        if (!this.panelRef || !followsDriveMode(this.options)) return;
+        if (this.panelRef && followsDriveMode(this.options)) this.recolor('driving mode ' + (mode || 'unknown'));
+    }
+    /** Recolour the shown layout in place (no layers rebuilt). */
+    recolor(why) {
+        if (!this.panelRef) return;
         try {
             if (this.activeTestMode === 'selected_layout') {
                 this.layoutAccent = resolveColor(this.options, Date.now());
@@ -590,7 +631,7 @@ class ClusterLayers {
                 this.layoutAccent = accent;
                 Dials.recolorDials(this.cr, this.dialNeedles, accent, colorHex(accent), sixwbThemeOf(this.options));
             }
-            this.tracePanel('driving mode ' + (mode || 'unknown') + ': instrument colour ' + colorHex(this.layoutAccent));
+            this.tracePanel(why + ': instrument colour ' + colorHex(this.layoutAccent));
         } catch (e) {
             this.disarm('Driving-mode colour update failed: ' + String(e && e.message || e));
         }
@@ -606,11 +647,12 @@ class ClusterLayers {
     apply() {
         if (this.suspended) return; // never recreate a layer during OEM recovery
         const mode = MODES[this.options.layout] || 0;
-        if (this.armedUntil && (!this.parked() || Date.now() >= this.armedUntil)) {
-            this.disarm(this.parked() ? 'Test timeout — release requested' : this.testGuard());
+        const ok = this.autoRun ? this.allowed() : this.parked();
+        if (this.armedUntil && (!ok || Date.now() >= this.armedUntil)) {
+            this.disarm(ok ? 'Test timeout — release requested' : this.autoRun ? this.autoGuard() : this.testGuard());
             return;
         }
-        const panelActive = mode > 0 && this.armedUntil > Date.now() && this.parked();
+        const panelActive = mode > 0 && this.armedUntil > Date.now() && ok;
         if (panelActive && !this.panelRef && this.activeTestMode === 'selected_layout') {
             try {
                 const { buildLayout } = Panels;
@@ -740,7 +782,8 @@ class ClusterLayers {
             recoveryState: this.recoveryState, recoveryRequestedAt: this.recoveryRequestedAt,
             recoveryTarget: this.recoveryTarget, releaseConfirmed: this.releaseConfirmed,
             suspended: this.suspended,
-            driveMode: this.driveMode, introPlaying: !!this.introRef, kombiFault: this.kombiFault || '',
+            ambientSlot: this.ambientSlot, allowed: this.allowed(), drivingAllowed: this.drivingAllowed(),
+            autoGuard: this.autoGuard(), driveMode: this.driveMode, introPlaying: !!this.introRef, kombiFault: this.kombiFault || '',
             autoMode: this.options.kombiAuto === 'parked' ? 'parked' : 'off', autoRun: this.autoRun, autoReason: this.autoReason,
             testGuard: this.testGuard(),
             secondsLeft: this.panelRef ? Math.max(0, Math.ceil((this.armedUntil - Date.now()) / 1000)) : 0,

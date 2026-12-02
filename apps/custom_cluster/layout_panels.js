@@ -42,7 +42,7 @@ function scaled(cv,k,ox,oy){
 // strip (y >= 600). The real OEM telltale positions remain unverified.
 const COVERS=[{x:8,y:48,w:404,h:548,inner:'right'},{x:1508,y:48,w:404,h:548,inner:'left'}];
 const COVER_RGB=[0.039,0.063,0.094];
-const NAMES={oem:'G21 RECREATION',g80:'G80 INSPIRED',sport:'M SPORT',classic:'CLASSIC',minimal:'MINIMAL'};
+const NAMES={cockpit:'LIVE COCKPIT',oem:'G21 RECREATION',g80:'G80 INSPIRED',sport:'M SPORT',classic:'CLASSIC',minimal:'MINIMAL'};
 const DOT_FS=`#version 100
 precision mediump float;
 varying vec2 v_uv;
@@ -80,13 +80,35 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const valid=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
 const valueOf=(side,data)=>valid(data[side.key])?data[side.key]:null;
 const radial=(f,r)=>{const a=(-145+290*f)*Math.PI/180;r=r||98;return [128+Math.sin(a)*r,128-Math.cos(a)*r];};
+// Live Cockpit (0.8.0, after the owner's reference video): the G2x angular
+// dial outline, open towards the map. Control points (speed side, design
+// units), rounded by Chaikin and resampled to equal-length segments so the
+// segment-index parameter of progressShader()/point() follows the arc length.
+const COCKPIT_CTRL=[[150,226],[72,224],[36,198],[19,152],[19,108],[36,66],[82,38],[158,29],[242,29]];
+function chaikin(ps,n){
+    for(let k=0;k<n;k++){
+        const out=[ps[0]];
+        for(let i=0;i<ps.length-1;i++){const a=ps[i],b=ps[i+1];
+            out.push([a[0]*.75+b[0]*.25,a[1]*.75+b[1]*.25],[a[0]*.25+b[0]*.75,a[1]*.25+b[1]*.75]);}
+        out.push(ps[ps.length-1]); ps=out;
+    }
+    return ps;
+}
+function resample(ps,n){
+    const len=[0];for(let i=1;i<ps.length;i++)len.push(len[i-1]+Math.hypot(ps[i][0]-ps[i-1][0],ps[i][1]-ps[i-1][1]));
+    const L=len[len.length-1],out=[];let j=1;
+    for(let k=0;k<=n;k++){const d=L*k/n;while(j<ps.length-1&&len[j]<d)j++;
+        const t=(d-len[j-1])/((len[j]-len[j-1])||1);out.push([+(ps[j-1][0]+(ps[j][0]-ps[j-1][0])*t).toFixed(2),+(ps[j-1][1]+(ps[j][1]-ps[j-1][1])*t).toFixed(2)]);}
+    return out;
+}
 const PATHS={
+ cockpit:resample(chaikin(COCKPIT_CTRL,3),24),
  oem:[[182,220],[91,202],[42,161],[28,105],[67,55],[132,23],[225,13]],
  g80:[[182,218],[87,211],[37,149],[28,74],[84,29],[205,29]],
  sport:[[28,68],[228,68]]
 };
 // Progress band geometry (texture pixels) per layout.
-const BAND={oem:4.2,g80:5.6,sport:8.5,classic:2.6};
+const BAND={cockpit:3.2,oem:4.2,g80:5.6,sport:8.5,classic:2.6};
 const CLASSIC_STEPS=24;
 function mirror(p,side){return side.key==='rpm'?[U-p[0],p[1]]:p.slice();}
 function path(layout,side){
@@ -106,6 +128,7 @@ function point(layout,side,f) {
 }
 function label(side,n){return side.key==='speed'?String(Math.round(n)):String(Math.round(n/1000));}
 function ticks(layout,side){
+    if(layout==='cockpit'){const st=side.key==='rpm'?1000:20,a=[];for(let v=0;v<=side.max;v+=st)a.push(v);return a;}
     if(side.key==='rpm')return [0,1000,2000,3000,4000,5000,6000];
     if(layout==='oem')return [0,20,40,60,100,140,200,260];
     return [0,40,80,120,160,200,240,260];
@@ -182,6 +205,8 @@ function paintFace(cv,layout,side,accent){
             const a=(-145+290*fraction(layout,side,v))*Math.PI/180;
             cv.text(label(side,v),128+Math.sin(a)*83,128-Math.cos(a)*83+4,14,white,{align:'center',literal:true});
         });
+    }else if(layout==='cockpit'){
+        paintCockpit(cv,side,accent);
     }else if(layout==='oem'||layout==='g80'){
         cv.fillRect(6,6,244,236,bg);
         const ps=PATHS[layout].map(p=>mirror(p,side));
@@ -245,16 +270,48 @@ function tempText(v){return typeof v==='number'&&Number.isFinite(v)&&v>-50&&v<20
 function infoText(side,data){
     return side.key==='speed'?gearText(data):'OIL '+tempText(data.oil)+'  H2O '+tempText(data.coolant);
 }
-function readout(side,data,accent,Canvas){
+function readout(side,data,accent,Canvas,layout){
     // Transparent background: the face behind is already dark, and labels
     // near the readout (Classic 120/3) are not cut by an opaque box.
     const out=new Canvas(READ_W,READ_H).clear([0,0,0,0]);
-    paintReadout(scaled(out,READ_S),side,data,accent);
+    paintReadout(scaled(out,READ_S),side,data,accent,layout);
     return out;
 }
 /** Readout in design units (160 x 96) on any surface. */
-function paintReadout(cv,side,data,accent){
+/** Live Cockpit dial: one colour, neon glow, like the reference video. */
+function paintCockpit(cv,side,accent){
+    const ps=PATHS.cockpit.map(p=>mirror(p,side));
+    const glow=[[11,'38'],[6,'70'],[2.6,'ff']];
+    glow.forEach(([w,a])=>{for(let i=1;i<ps.length;i++)cv.line(ps[i-1][0],ps[i-1][1],ps[i][0],ps[i][1],w,accent+a);});
+    const c=mirror([132,126],side),minor=side.key==='rpm'?500:10;
+    for(let v=0;v<=side.max+0.1;v+=minor){
+        const major=v%(side.key==='rpm'?1000:20)===0;
+        const p=point('cockpit',side,fraction('cockpit',side,v));
+        const dx=c[0]-p[0],dy=c[1]-p[1],l=Math.hypot(dx,dy)||1,nx=dx/l,ny=dy/l;
+        cv.line(p[0]+nx*3,p[1]+ny*3,p[0]+nx*(major?11:7),p[1]+ny*(major?11:7),major?3.2:1.6,accent+(major?'ff':'b0'));
+        if(major)cv.text(label(side,v),clamp(p[0]+nx*24,14,242),clamp(p[1]+ny*24+5,16,236),side.key==='rpm'?17:14,accent,
+            {align:'center',font:'bold',literal:true});
+    }
+    // The long rule under the digital value (speed / gear), as in BMW's view.
+    const a=mirror([34,152],side),b=mirror([200,152],side);
+    cv.line(a[0],a[1],b[0],b[1],5,accent+'40');
+    cv.line(a[0],a[1],b[0],b[1],2.2,accent);
+}
+function paintReadout(cv,side,data,accent,layout){
     const v=valueOf(side,data);
+    if(layout==='cockpit'){
+        // Design box 160 x 96 = texture x 60..196, y 79..160; the rule is at y 152 (box y 87).
+        if(side.key==='speed'){
+            const str=v===null?'--':String(Math.round(v));
+            cv.text(str,128,76,52,accent,{align:'right',font:'num',literal:true});
+            cv.text(side.unit,132,76,13,accent,{literal:true});
+        }else{
+            const g=gearText(data);
+            cv.text(g,50,78,54,accent,{align:'center',font:'bold',literal:true});
+            cv.text(v===null?'--':(v/1000).toFixed(1),150,76,15,accent+'c0',{align:'right',font:'num',literal:true});
+        }
+        return;
+    }
     const str=v===null?'--':side.key==='speed'?String(Math.round(v)):(v/1000).toFixed(1);
     cv.text(str,80,38,34,'#f1f5fa',{align:'center',font:'num',literal:true});
     cv.text(side.unit,80,55,12,'#aab7c5',{align:'center',literal:true});
@@ -288,7 +345,7 @@ function buildLayout(cr,target,data,options,accent,accentHex,track,CanvasOverrid
             const c=COVERS[i];
             const plate=cr.effect(Object.assign({},common,{x:c.x,y:c.y,w:c.w,h:c.h,z,fs:coverShader(c.inner)}));
             if(!plate)throw Error(layout+' cover refused');track(plate);
-            cr.uniform(plate,'u_color',COVER_RGB.concat([1]));
+            cr.uniform(plate,'u_color',(layout==='cockpit'?[0,0,0]:COVER_RGB).concat([1]));
             cr.uniform(plate,'u_accent',edgeColor(accent));
             platesRefs.push(plate);
         }
@@ -303,14 +360,14 @@ function buildLayout(cr,target,data,options,accent,accentHex,track,CanvasOverrid
             progress=cr.effect(Object.assign({},common,{x:side.x,y:side.y,w:DRAW,h:DRAW,z:z+2,fs}));
             if(!progress)throw Error(layout+' progress refused');
             track(progress);
-            cr.uniform(progress,'u_color',accent);
+            cr.uniform(progress,'u_color',bandColor(layout,accent));
             cr.uniform(progress,'u_fraction',[fraction(layout,side,v)]);
             if(motion)motion.add(progress,fraction(layout,side,v));
         }
         const read=cr.image(Object.assign({},common,{x:side.x+READ_BOX.dx,y:side.y+READ_BOX.dy,
             w:READ_BOX.w,h:READ_BOX.h,z:z+3,iw:READ_W,ih:READ_H,sampling:'bilinear'}));
         if(!read)throw Error(layout+' readout refused');track(read);
-        if(!cr.pixels(read,null,Buffer.from(readout(side,data,accentHex,Canvas).d)))throw Error(layout+' readout pixels refused');
+        if(!cr.pixels(read,null,Buffer.from(readout(side,data,accentHex,Canvas,layout).d)))throw Error(layout+' readout pixels refused');
         parts.push({side,layout,face:ref,plate:platesRefs[i]||0,read,progress,motion:motion||null,
             last:valueKey(side,data),lastValue:v,lastColor:accentHex,Canvas});
     });
@@ -322,7 +379,7 @@ function updateLayout(cr,parts,data,accent,accentHex){
         const k=valueKey(p.side,data);
         const recolor=accentHex!==p.lastColor;
         if(k!==p.last||recolor){
-            if(!cr.pixels(p.read,null,Buffer.from(readout(p.side,data,accentHex,p.Canvas).d)))throw Error('readout update refused');
+            if(!cr.pixels(p.read,null,Buffer.from(readout(p.side,data,accentHex,p.Canvas,p.layout).d)))throw Error('readout update refused');
             p.last=k;
         }
         // Colour follows the driving mode (0.7.0): repaint face + edge in place.
@@ -334,7 +391,7 @@ function updateLayout(cr,parts,data,accent,accentHex){
                 if(p.motion)p.motion.setTarget(p.progress,fraction(p.layout,p.side,v));
                 else cr.uniform(p.progress,'u_fraction',[fraction(p.layout,p.side,v)]);
             }
-            if(recolor)cr.uniform(p.progress,'u_color',accent);
+            if(recolor)cr.uniform(p.progress,'u_color',bandColor(p.layout,accent));
         }
         p.lastValue=v;p.lastColor=accentHex;
     });
@@ -377,6 +434,17 @@ function drawLayoutPreview(cv,box,data,options,accentHex,CanvasOverride){
     cv.text('BMW / WAZE',mx,cy,22,'#dce7f0',{align:'center',literal:true});
     cv.text('MAP WINDOW',mx,cy+27,16,'#8cabc5',{align:'center',literal:true});
 }
+// Lit band colour: on Live Cockpit the outline itself is in the accent, so
+// the band from 0 to the value is the accent lifted towards white.
+function bandColor(layout,accent){
+    if(layout!=='cockpit')return accent;
+    return [0,1,2].map(i=>Math.round((accent[i]+(1-accent[i])*0.55)*1000)/1000).concat([accent[3]==null?1:accent[3]]);
+}
+function bandHex(layout,hex){
+    if(layout!=='cockpit')return hex;
+    const v=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
+    return '#'+bandColor(layout,v.concat([1])).slice(0,3).map(x=>('0'+Math.round(x*255).toString(16)).slice(-2)).join('');
+}
 // Accent light edge: the instrument colour, dimmed so it frames, not glares.
 function edgeColor(accent){const a=accent||[0,0,0,0];return [a[0],a[1],a[2],0.55];}
 /** Dial contours in panel pixels, for the start-up intro to draw in. */
@@ -384,5 +452,5 @@ function outlines(layout){
     const base=layout==='classic'||layout==='sixwb'?'classic':'oem';
     return SIDES.map(side=>path(base,side).map(p=>[side.x+p[0]*DRAW/U,side.y+p[1]*DRAW/U]));
 }
-module.exports={paintFace,paintReadout,scaled,buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
+module.exports={bandColor,bandHex,paintFace,paintReadout,scaled,buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
     progressShader,coverShader,infoText,gearText,NAMES,SIDES,COVERS,SIZE,DRAW,READ_W,READ_H,ticks,fraction,DOT_FS};

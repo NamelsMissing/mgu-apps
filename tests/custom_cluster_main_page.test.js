@@ -27,7 +27,7 @@ const states = {
     offline: { ready: false, live: false, sampleAgeSeconds: null, speedKmh: null, engineRpm: null, gearLabel: null },
 };
 const sum = (cv, x, y, w, h) => { let s = 0; for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) s += cv.d[(j * cv.w + i) * 4]; return s; };
-for (const layout of ['stock', 'sixwb', 'oem', 'g80', 'sport', 'classic', 'minimal']) {
+for (const layout of ['stock', 'cockpit', 'sixwb', 'oem', 'g80', 'sport', 'classic', 'minimal']) {
     for (const [name, extra] of Object.entries(states)) {
         const st = Object.assign({}, base, extra);
         const t = T.theme('m_tricolour'), rec = new Recorder(1600, 520).clear(t.bg);

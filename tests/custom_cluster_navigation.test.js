@@ -96,7 +96,7 @@ assert.ok(!spec.settings.some(s => s.key === 'panelTestMode' || s.key === 'panel
 assert.strictEqual(lastOptions.layout,'g80');
 assert.strictEqual(lastOptions.panelTestMode,'selected_layout','legacy 6WB mode must be ignored');
 assert.strictEqual(lastOptions.panelTarget,'panel','legacy alternate slot must be ignored');
-assert.strictEqual(pollRequested, 5000, 'read-only polling must be enabled in Custom Cluster');
+assert.strictEqual(pollRequested, 3000, 'read-only 3 s polling (driving mode needs fresh speed/RPM)');
 for (const screen of spec.screens) for (const [id] of screen.buttons)
     if (id !== 'BTN_SETTINGS') assert.ok(clicks.has(id), 'button handler missing: ' + id);
 
