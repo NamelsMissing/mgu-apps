@@ -95,7 +95,8 @@ function checkLists() {
 }
 function checkPlayer() {
     const player = {title:'Schöne Grüße aus München: a long title that needs a second line to be readable', kind:'youtube',
-        status:'Playing', error:'', position:83, duration:213, playing:true, paused:false, ended:false, busy:false, nearEnd:false, picture:true};
+        status:'Playing', error:'', position:83, duration:213, playing:true, paused:false, ended:false, busy:false, nearEnd:false, picture:true,
+        screens:[{name:'CID', state:'ok'}, {name:'Cluster', state:'ok'}, {name:'HUD', state:'wait'}]};
     let cv = render('player', base({page:PAGE.PLAYER, player}));
     assert.deepStrictEqual(calls.pop(), ['video', VIDEO.x, VIDEO.y, VIDEO.w, VIDEO.h]);
     assert.deepStrictEqual(keys(cv), ['SEEK_BACK', 'PLAY_PAUSE', 'SEEK_FORWARD', 'STOP', 'TO_LIST']);
@@ -126,7 +127,9 @@ function checkConnection() {
         {name:'ffmpeg', state:'ok', value:'/usr/bin/ffmpeg'},
         {name:'yt-dlp', state:'wait', value:'Not installed: YouTube links cannot be played'},
         {name:'Internet', state:'wait', value:'Store uplink offline'},
-        {name:'Audio', state:'off', value:'Off (Settings > Audio output)'}];
+        {name:'Audio', state:'off', value:'Off (Settings > Audio output)'},
+        {name:'Cluster', state:'ok', value:'Shown  ·  852 x 480 on map'},
+        {name:'HUD', state:'bad', value:'cluster-render is not running (comes with Waze on Cluster, Custom Cluster or Cluster Lyrics)'}];
     const link = 'http://172.16.222.1:18879/?t=' + 'ab'.repeat(18);
     let cv = render('connection', base({page:PAGE.CONNECTION, connection:{ready:true, link, blocked:'', rows}}));
     assert.deepStrictEqual(keys(cv), ['RECHECK', 'LOGS']);

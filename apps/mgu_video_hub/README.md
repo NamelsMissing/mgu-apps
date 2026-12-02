@@ -1,7 +1,56 @@
-# MGU Video Hub 0.2.0 (experimental)
+# MGU Video Hub 0.3.0 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.3.0
+
+New: video on the instrument cluster and the head-up display
+
+- **Settings > Also show video on (parked):** *Central display only* (default),
+  *Instrument cluster*, *Head-up display* or *Cluster and HUD*. The picture the
+  player shows is then also drawn in the middle of the cluster (cluster-render
+  target `map`, 852 x 480 in 16:9) and/or in the HUD (target `hud`, 800 x 450).
+- Same parked-only rule as the player: the cluster / HUD picture exists only
+  while a video plays or is paused on the Player page and the car stands still
+  with a fresh speed signal. Moving, a stale speed signal, Stop, leaving the
+  Player page or closing the app drops the layers at once, so the stock
+  cluster and HUD content come straight back.
+- Needs the **cluster-render** service from `robertnisipeanu/idrive-apps`
+  (installed with Waze on Cluster, Custom Cluster or Cluster Lyrics). Video Hub
+  does not require it in the Store catalog: without it the Connection page says
+  so and the central display works as before.
+- Cluster 15 frames per second, HUD 10 (as upstream's HUD map). A paused
+  picture is sent again every 2 s so the service does not mark it stalled.
+- The Player shows where the picture is (CID / Cluster / HUD chips); the
+  Connection page has one line per output with the reason when it is not shown
+  (service missing, slot held by the stock HMI, no HUD on this car, refused).
+- **Not verified on the car yet:** frame rate the cluster upload budget allows,
+  coexistence with Waze on Cluster (the display holds at most two video
+  buffers) and HUD behaviour during warnings.
+
+Interface
+
+- New look: gradient cards, a coloured 16:9 cover per video (the colour follows
+  the title), a *Now playing* marker, round play / pause / +-15 s controls,
+  a progress bar in the theme colour, state chips, and the Connection
+  checklist as small cards with Ready / Wait / Off / Fix.
+- Touch targets, their order for the controller, and all bar buttons are
+  unchanged.
+
+Fixes
+
+- **Sound ran ahead of the picture after every stall.** Video is paced by the
+  app, sound by ffmpeg in real time; when the stream or a USB stick stalled,
+  the picture waited and the sound did not. The audio pair is now held while
+  no frame can be shown (also at the start, until the first frame) and
+  continued with the next frame.
+- **An audio problem turned into a player error.** "aplay missing" or an audio
+  output error was stored as the player's error: after Stop, Play restarted the
+  video from 0:00 instead of where it stopped, and a later real decoder error
+  was hidden behind the audio message. Audio problems are now a separate
+  warning.
+- Single low-9 and high-reversed quotation marks in titles were shown as `?`.
 
 ## What changed in 0.2.0
 

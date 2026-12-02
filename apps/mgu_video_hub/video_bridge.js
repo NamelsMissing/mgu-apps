@@ -144,7 +144,9 @@ class VideoBridge {
         this.onMeta = opts.onMeta || (() => {});
         this.path = path.join(opts.shmDir || SHM_DIR, SHM_PREFIX + process.pid + '-' + crypto.randomBytes(4).toString('hex'));
         this.fd = null;
-        this.status = 'Idle'; this.error = '';
+        this.status = 'Idle'; this.error = ''; this.warning = '';
+        this.audioHeld = false;               // audio pair SIGSTOPped while the picture waits (start, stall)
+        this.onFrame = opts.onFrame || null;  // (i420, w, h): every frame shown, for the cluster / HUD mirror
         this.position = 0; this.duration = null;
         this.playing = false; this.paused = false; this.ended = false;
         this.child = null; this.audioDec = null; this.audioOut = null; this.resolving = null;
@@ -194,6 +196,7 @@ class VideoBridge {
         fs.writeSync(this.fd, b.slice(4), 0, 4, 16);
         this.frames++;
         this.position = this.startedAt + this.frames / FPS;
+        if (this.onFrame) { try { this.onFrame(frame, this.width, this.height); } catch (_) {} }
         if (this.frames === 1) this.event('INFO', 'decoder.first_frame', this.width + 'x' + this.height);
     }
     _onData(data) {
@@ -224,6 +227,7 @@ class VideoBridge {
             try { this._writeFrame(frame); }
             catch (e) { return this._fail('Frame buffer failed', e.message, 'decoder.framebuffer'); }
             this.due += FRAME_MS;
+            this._holdAudio(false);
             if (this.queue.length < QUEUE_FRAMES && this.child && this.child.stdout) this.child.stdout.resume();
         }
         if (!this.queue.length && this.decoderDone) return this._finish();
@@ -231,7 +235,7 @@ class VideoBridge {
         if (frame) return this._schedule();
         // Nothing decoded in time (slow USB stick, network): the next frame restarts the clock.
         this.due = 0;
-        if (this.frames) this.status = 'Buffering...';
+        if (this.frames) { this.status = 'Buffering...'; this._holdAudio(true); }
     }
     _fail(status, error, code) {
         this.event('ERROR', code, error);
@@ -264,7 +268,7 @@ class VideoBridge {
         const gen = this.generation;
         this.position = Math.max(0, Number(seconds) || 0);
         this.duration = null;
-        this.error = ''; this.ended = false;
+        this.error = ''; this.warning = ''; this.ended = false;
         this.status = 'Preparing video...';
         this.event('INFO', 'playback.start', 'source=' + source.type + ' seek=' + this.position + 's');
         if (!this.ffmpeg) {
@@ -366,7 +370,7 @@ class VideoBridge {
     }
     _startAudio(input, seconds) {
         if (!this.aplay) {
-            this.error = 'aplay missing; playback is silent';
+            this.warning = 'aplay missing; playback is silent';
             this.event('WARN', 'audio.missing', this.error);
             return;
         }
@@ -385,21 +389,23 @@ class VideoBridge {
                 } });
             this.audioDec.stdout.pipe(this.audioFilter).pipe(this.audioOut.stdin);
             this.audioOut.stdin.on('error', e => {
-                this.error = 'Audio output: ' + e.message; this.event('ERROR', 'audio.output_error', this.error);
+                this.warning = 'Audio output: ' + e.message; this.event('ERROR', 'audio.output_error', this.warning);
             });
             this.audioFilter.on('error', e => {
-                this.error = 'Audio EQ: ' + e.message;
-                this.event('ERROR', 'audio.filter_error', this.error); this._stopAudio();
+                this.warning = 'Audio EQ: ' + e.message;
+                this.event('ERROR', 'audio.filter_error', this.warning); this._stopAudio();
             });
             this.audioDec.on('error', e => {
-                this.error = 'Audio decoder: ' + e.message; this.event('ERROR', 'audio.decoder_error', this.error);
+                this.warning = 'Audio decoder: ' + e.message; this.event('ERROR', 'audio.decoder_error', this.warning);
             });
             this.audioOut.on('error', e => {
-                this.error = 'Audio output: ' + e.message; this.event('ERROR', 'audio.output_error', this.error);
+                this.warning = 'Audio output: ' + e.message; this.event('ERROR', 'audio.output_error', this.warning);
             });
+            // Silent until the first picture: the decoder needs a moment that the audio pair does not.
+            if (!this.frames) this._holdAudio(true);
         } catch (e) {
-            this.error = 'Audio unavailable: ' + e.message;
-            this.event('ERROR', 'audio.start_failed', this.error); this._stopAudio();
+            this.warning = 'Audio unavailable: ' + e.message;
+            this.event('ERROR', 'audio.start_failed', this.warning); this._stopAudio();
         }
     }
     /** Pause or resume. The decoder is never signalled: it waits on its full output pipe. */
@@ -409,6 +415,7 @@ class VideoBridge {
         // The audio sink plays whatever it is given, so the audio pair is stopped and continued.
         const signal = this.paused ? 'SIGSTOP' : 'SIGCONT';
         [this.audioDec, this.audioOut].forEach(p => { if (p) try { p.kill(signal); } catch (_) {} });
+        this.audioHeld = false;
         if (this.paused) {
             if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
             this.status = 'Paused';
@@ -423,7 +430,18 @@ class VideoBridge {
         if (!this.source) return;
         this.start(this.source, Math.max(0, this.position + delta), width, audio);
     }
+    /**
+     * Keep the sound with the picture: while no frame can be shown (start, a stalled USB stick or
+     * stream) the audio pair is stopped, and continued with the next frame. Without this, sound ran
+     * on through every stall and stayed ahead of the picture for the rest of the video.
+     */
+    _holdAudio(on) {
+        if (!!on === this.audioHeld || this.paused || !(this.audioDec || this.audioOut)) return;
+        this.audioHeld = !!on;
+        [this.audioDec, this.audioOut].forEach(p => { if (p) try { p.kill(on ? 'SIGSTOP' : 'SIGCONT'); } catch (_) {} });
+    }
     _stopAudio() {
+        this.audioHeld = false;
         if (this.audioFilter) { try { this.audioFilter.destroy(); } catch (_) {} this.audioFilter = null; }
         if (this.audioDec) { try { this.audioDec.kill('SIGCONT'); this.audioDec.kill('SIGKILL'); } catch (_) {} this.audioDec = null; }
         if (this.audioOut) { try { this.audioOut.kill('SIGCONT'); this.audioOut.kill('SIGKILL'); } catch (_) {} this.audioOut = null; }

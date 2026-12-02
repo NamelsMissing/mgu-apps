@@ -1,4 +1,4 @@
-MGU Video Hub v0.1.0
+MGU Video Hub v0.3.0
 
 Included third-party code:
 
@@ -9,6 +9,10 @@ Included third-party code:
 2. MGU App Kit from cauliflowermossgrape/idrive7-apps, Copyright (c) 2026
    cauliflowermossgrape, under MIT. See root THIRD_PARTY_NOTICES.md and
    the repository kit source license headers.
+
+3. cluster_render_client.js from robertnisipeanu/idrive-apps,
+   Copyright (C) 2026 Robert Nisipeanu, MPL-2.0
+   (CLUSTER_RENDER_LICENSE.txt). Unmodified.
 
 No YouTube media, video codec, ffmpeg, yt-dlp, DRM key or BMW proprietary
 oap-sdk code is bundled in this application.

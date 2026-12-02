@@ -75,7 +75,7 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**GameStation**](apps/mgu_gamestation/README.md) | **0.8.1** | Stable | Offline retro games and the original Mineworks Tycoon, GPU fullscreen, dedicated-route game audio, native NES, experimental PlayStation support, and iDrive or phone controls. Individual cores and audio routes may still need vehicle validation. |
-| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.2.1** | Experimental | Local videos and YouTube links using the head-unit playback tool; web video needs internet. |
+| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.3.0** | Experimental | Local videos and YouTube links using the head-unit playback tool, optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. |
 
 ### Sound
 

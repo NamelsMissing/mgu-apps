@@ -1,8 +1,8 @@
 {
   "id": "mgu_video_hub",
   "title": "MGU Video Hub",
-  "description": "Play local videos and open YouTube links while parked. Extra playback tools may be required.",
-  "version": "0.2.0",
+  "description": "Play local videos and YouTube links while parked, optionally mirrored to the instrument cluster and head-up display. Extra playback tools may be required.",
+  "version": "0.3.0",
   "mguInternet": true,
   "vendor": "G21 Offline Lab",
   "loggingId": "OVH1",
@@ -36,6 +36,8 @@
     {"key":"resolution", "label":"Decode resolution", "type":"choice", "default":"640",
       "options":[["640","640 x 360 (recommended)"],["960","960 x 540"]]},
     {"key":"audio", "label":"Audio output (experimental)", "type":"choice", "default":"off",
-      "options":[["off","Off - video only"],["alsa","ALSA - requires aplay"]]}
+      "options":[["off","Off - video only"],["alsa","ALSA - requires aplay"]]},
+    {"key":"mirror", "label":"Also show video on (parked)", "type":"choice", "default":"off",
+      "options":[["off","Central display only"],["cluster","Instrument cluster"],["hud","Head-up display"],["both","Cluster and HUD"]]}
   ]
 }

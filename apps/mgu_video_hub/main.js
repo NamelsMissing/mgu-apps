@@ -15,6 +15,7 @@ const { Diagnostics, safeText } = require('./diagnostics');
 const { ParkedGuard } = require('./safety');
 const { LinkStore } = require('./links');
 const { openEq } = require('./audio_eq');
+const { ScreenMirror } = require('./screen_mirror');
 const { makeUi, clock, megabytes, PAGE, PAGE_SIZE, W, H } = require('./ui');
 
 const NOTICE_MS = {info:6000, warn:8000, error:10000};
@@ -23,13 +24,15 @@ mgu.run({
     async start(ctx) {
         const log = ctx.log;
         const ui = makeUi(G, kitCanvas);
-        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.2.0');
+        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.3.0');
         const record = (level, event, detail) => diagnostics.add(level, event, detail);
         const guard = new ParkedGuard();
         const links = new LinkStore(ctx.dataDir);
         const uplink = new StoreUplink(ctx.dataDir, log);
         uplink.start();
+        const mirror = new ScreenMirror({log, onEvent:record});
         const video = new VideoBridge(log, {
+            onFrame: (frame, w, h) => mirror.frame(frame, w, h),
             toolDirs: [path.join(ctx.dataDir, 'bin')],
             proxyProvider: () => uplink.ownLease() ? uplink.proxyUrl : null,
             mediaProxyProvider: () => uplink.ownLease() ? uplink.mediaProxyUrl : null,
@@ -111,7 +114,7 @@ mgu.run({
             const gpu = ctx.display && ctx.display.gpu;
             return !!(gpu && ctx.display.active('MAIN') && gpu.ready && gpu.native && gpu.info && gpu.info.video);
         }
-        function stop() { video.stop(); lastVideoBind = 0; }
+        function stop() { video.stop(); lastVideoBind = 0; mirror.setActive(false, 'playback stopped'); }
         /** Why nothing can be played right now ('' when it can). */
         function blocked() {
             if (!guard.allowed()) return {text:guard.hint(), event:'safety.playback_blocked', level:'WARN'};
@@ -258,6 +261,9 @@ mgu.run({
                 {name:'Audio', state:!audio ? 'off' : video.aplay ? 'ok' : 'bad',
                     value:!audio ? 'Off (Settings > Audio output)' : video.aplay ? 'ALSA  ·  ' + video.aplay : 'aplay is missing: playback stays silent'},
             ];
+            const outputs = mirror.rows();
+            if (outputs.some(r => r.on)) outputs.filter(r => r.on).forEach(r => rows.push({name:r.name, state:r.state, value:r.value}));
+            else rows.push({name:'Cluster / HUD', state:'off', value:'Off (Settings > Also show video on)'});
             return {ready, link, blocked, rows};
         }
         function viewModel() {
@@ -273,7 +279,9 @@ mgu.run({
                     status:video.status, error:video.error, position:video.position, duration:video.duration,
                     playing:video.playing, paused:video.paused, ended:video.ended, busy:starting,
                     nearEnd:!!(video.duration && video.position + 15 >= video.duration - 1),
-                    picture:gpuReady() && video.fd !== null && video.frames > 0};
+                    picture:gpuReady() && video.fd !== null && video.frames > 0, warning:video.warning,
+                    screens:[{name:'CID', state:gpuReady() ? 'ok' : 'bad'}].concat(mirror.rows().filter(r => r.on)
+                        .map(r => ({name:r.name, state:r.state})))};
             } else {
                 m.connection = connection();
                 if (page === PAGE.LOGS) m.logs = {link:phone.link('/diagnostics.json'), events:diagnostics.recent(10), total:diagnostics.events.length};
@@ -287,7 +295,9 @@ mgu.run({
                 phone:{serverListening:phone.listening, hasAddress:!!phone.currentHost(), firewallReady:!!network.ready,
                     firewallError:safeText(network.error || phone.error || '')},
                 vehicle:{speedState:guard.hint() || 'Parked and signal fresh', playbackAllowed:guard.allowed()},
-                player:{status:safeText(video.status), error:safeText(video.error), frames:video.frames,
+                mirror:{mode:mirror.mode, active:mirror.active, connected:mirror.ready, targets:safeText(mirror.cr ? mirror.cr.targets : ''),
+                    outputs:mirror.rows().map(r => ({name:r.key, state:r.state, value:safeText(r.value)}))},
+                player:{status:safeText(video.status), error:safeText(video.error), warning:safeText(video.warning), frames:video.frames,
                     sourceType:current ? current.type : null, playing:video.playing, paused:video.paused,
                     position:Math.round(video.position), duration:video.duration},
                 library:{files:files.length, youtubeLinks:links.length, imports:importCount},
@@ -324,7 +334,7 @@ mgu.run({
 
         process.on('exit', () => {
             record('INFO', 'app.exiting', 'Stopping video and companion');
-            stop(); phone.stop(); uplink.stop(); diagnostics.flush();
+            stop(); mirror.close(); phone.stop(); uplink.stop(); diagnostics.flush();
         });
 
         ctx.loop('MAIN', 12, () => {
@@ -336,6 +346,10 @@ mgu.run({
             if (!guard.allowed()) halt(guard.hint(), 'safety.signal_stale');
             if (now - lastStatePoll > 3000) { lastStatePoll = now; logStates(); }
             if (now - lastScan > 15000 && page === PAGE.LIBRARY) rescan();
+            // Cluster / HUD: only while a video plays (or is paused) on the Player page and the car is parked.
+            mirror.configure(ctx.settings.get('mirror'));
+            mirror.setActive(guard.allowed() && page === PAGE.PLAYER && video.playing && !!current, 'player closed');
+            mirror.tick();
             const cv = ui.draw(ctx.canvas(W, H), ctx.theme(), viewModel(), actions);
             return ctx.ui.image('MAIN_GFX', cv);
         });
