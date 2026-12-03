@@ -191,6 +191,11 @@ int main(int argc, char **argv)
     ps1 = !strcmp(argv[1], "ps1");
     const char *base = strrchr(argv[2], '/');
     if (ps1 ? argv[2][0] != '/' : base != NULL) return 2;
+    /* Reject ".." path segments: the absolute path must not escape its directory. */
+    size_t path_len = strlen(argv[2]);
+    if (ps1 && (strstr(argv[2], "/../") ||
+                (path_len >= 3 && !strcmp(argv[2] + path_len - 3, "/.."))))
+        return 2;
     base = base ? base + 1 : argv[2];
     const char *ext = strrchr(base, '.');
     if (!ext || strchr(base, '\\')) return 2;
