@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Custom Cluster 0.7.2 - KOMBI-only test control and lightweight main status page.
+ * Custom Cluster 0.8.1 - KOMBI-only test control and lightweight main status page.
  * Stock is the default. Real values only can reach cluster-render; emulator
  * and demo values stay exclusively on the centre-screen preview.
  */
@@ -149,6 +149,7 @@ mgu.run({
                 ambient10: settings.get('ambient10'), ambient11: settings.get('ambient11'), ambient12: settings.get('ambient12'),
                 gearDisplay: ['selector', 'gear_estimate'].indexOf(settings.get('gearDisplay')) >= 0 ? settings.get('gearDisplay') : 'gear',
                 coverOriginal: settings.get('coverOriginal') !== false,
+                centreView: settings.get('centreView') === 'closed' ? 'closed' : 'map',
                 intro: 'off', // 0.7.2: disabled after the KOMBI restart in 0.7.1
                 needleSweep: settings.get('needleSweep') !== false,
                 panelTestMode: 'selected_layout', panelTarget: 'panel' });
@@ -466,7 +467,7 @@ mgu.run({
                 for(let n=1;n<=12;n++)activeOptions['ambient'+n]=settings.get('ambient'+n);
                 const color=colorHex(layout==='sixwb'?resolve6WBColor(activeOptions,Date.now()):resolveColor(activeOptions,Date.now()));
                 const data=Object.assign({},previewData||{},{gearMode:settings.get('gearDisplay')});
-                renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Waze: '+waze.status,
+                renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Maps app: '+waze.status,cover:settings.get('coverOriginal')!==false,centreView:settings.get('centreView'),
                     colorSource:settings.get('colorMode')==='ambient'?['Ambient light',ambientName]:
                         settings.get('colorMode')==='drive'?['Driving mode',DRIVE_NAMES[driveModeName]||driveModeName]:
                         ['Colour source',settings.get('colorMode')==='cycle'?'colour cycle':settings.get('colorMode')==='rgb'?'custom RGB':'palette'],

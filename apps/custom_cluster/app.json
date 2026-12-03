@@ -2,7 +2,7 @@
   "id": "custom_cluster",
   "title": "Custom Cluster",
   "description": "Own KOMBI layouts (Live Cockpit in any colour, G21, 6WB, ...): colour from the ambient light, driving mode or palette; parked or also while driving; live preview, diagnostics and crash guard.",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "vendor": "custom",
   "loggingId": "OAQ7",
   "iconGlyph": "CC",
@@ -99,21 +99,21 @@
     },
     {
       "key": "wazeMap",
-      "label": "Waze map in cluster",
+      "label": "Maps app (Google Maps / Waze) in KOMBI",
       "type": "choice",
       "default": "auto",
       "options": [
         [
           "auto",
-          "Keep Waze's own setting"
+          "Keep the maps app's own setting"
         ],
         [
           "on",
-          "Show Waze map"
+          "Show map"
         ],
         [
           "off",
-          "Hide Waze map"
+          "Hide map"
         ]
       ]
     },
@@ -165,9 +165,25 @@
     },
     {
       "key": "coverOriginal",
-      "label": "Cover original dials during KOMBI test",
+      "label": "Cover BMW instruments (whole KOMBI above the bottom strip)",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "centreView",
+      "label": "Centre of the KOMBI",
+      "type": "choice",
+      "default": "map",
+      "options": [
+        [
+          "map",
+          "Window for the map (Google Maps / Waze / BMW)"
+        ],
+        [
+          "closed",
+          "Closed (all black)"
+        ]
+      ]
     },
     {
       "key": "needleSweep",

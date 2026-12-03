@@ -18,14 +18,28 @@ function fixture(){
 for(const layout of Object.keys(L.NAMES)){
     const cr=fixture(),refs=[];
     const parts=L.buildLayout(cr,'panel',{speed:0,rpm:790},{layout},[.4,.2,1,1],'#6633ff',r=>refs.push(r),Canvas);
-    // cover + face + progress + readout per side (Minimal: no progress)
-    assert.equal(refs.length,layout==='minimal'?6:8,layout);
+    // 0.8.1: one backdrop + face/progress/readout per side (Minimal: no progress)
+    assert.equal(refs.length,layout==='minimal'?5:7,layout);
+    const back=[...cr.layers.values()].filter(l=>l.o.w===1920);
+    assert.equal(back.length,1,layout+' one backdrop over the whole KOMBI');
+    assert.equal(back[0].o.z,0,'backdrop below everything');
+    assert.ok(back[0].o.y===0&&back[0].o.h===600,'ends above BMW\'s bottom strip');
+    assert.deepStrictEqual(cr.ops.find(op=>op[0]==='uniform'&&op[1]===refs[0]&&op[2]==='u_window').slice(3),[[1]],'map window open by default');
     for(const {o} of cr.layers.values()){
         assert.equal(o.visible,false);assert.equal(o.contend,false);
-        assert.ok(o.x+o.w<=416||o.x>=1504,layout+' centre clearance');
-        assert.ok(o.y+o.h<600,layout+' bottom clearance');
-        assert.ok(o.y>=48,layout+' top telltale row clearance');
+        assert.ok(o.y+o.h<=600,layout+' bottom clearance');
         assert.ok(o.x>=0&&o.x+o.w<=1920,layout+' panel width');
+        if(o.w!==1920){
+            assert.ok(o.x+o.w<=416||o.x>=1504,layout+' dials outside the map aperture');
+            assert.ok(o.y>=48,layout+' dials below the top row');
+        }
+    }
+    // Window clear of BMW's own SPORT digital speed (x < 720) and top scales (y < 110).
+    assert.ok(L.MAP_WINDOW.x>=720&&L.MAP_WINDOW.y>=110&&L.MAP_WINDOW.x+L.MAP_WINDOW.w<=1504&&L.MAP_WINDOW.y+L.MAP_WINDOW.h<=600);
+    {
+        const c2=fixture(),r2=[];
+        L.buildLayout(c2,'panel',{speed:0,rpm:790},{layout,centreView:'closed'},[.4,.2,1,1],'#6633ff',r=>r2.push(r),Canvas);
+        assert.deepStrictEqual(c2.ops.find(op=>op[0]==='uniform'&&op[1]===r2[0]&&op[2]==='u_window').slice(3),[[0]],'closed centre');
     }
     const plain=fixture(),plainRefs=[];
     L.buildLayout(plain,'panel',{speed:0,rpm:790},{layout,coverOriginal:false},[.4,.2,1,1],'#6633ff',r=>plainRefs.push(r),Canvas);

@@ -79,8 +79,9 @@ try {
     drive(c, 3600, 0, 'P');
     assert.ok(shown(c), 'shown parked after the 3 s settle');
     const layers = [...c.cr.layers.values()];
-    assert.ok(layers.every(l => l.x + l.w <= 416 || l.x >= 1504), 'centre stays free for Waze');
-    assert.ok(layers.filter(l => l.uniforms.u_color && l.w === 404).every(l => l.uniforms.u_color.slice(0, 3).join() === '0,0,0'), 'black plates on Live Cockpit');
+    assert.ok(layers.every(l => l.w === 1920 || l.x + l.w <= 416 || l.x >= 1504), 'only the backdrop crosses the centre');
+    const back = layers.find(l => l.w === 1920);
+    assert.ok(back && back.uniforms.u_color.slice(0, 3).join() === '0,0,0' && back.uniforms.u_window[0] === 1, 'black backdrop, Waze window open');
     // ambient slot arrives: recoloured in place
     const count = c.cr.layers.size;
     c.setAmbientSlot(5);

@@ -27,11 +27,16 @@ function drawMiniature(cv, t, m) {
     const { st, layout, accentHex } = m;
     cv.roundRect(MINI.x - 6, MINI.y - 6, MINI.w + 12, MINI.h + 12, 22, '#1a2029');
     cv.roundRect(MINI.x, MINI.y, MINI.w, MINI.h, 18, '#000000');
-    // BMW's own map window (Waze / map / lyrics live here) and bottom strip.
-    cv.gradientRect(kx(416), ky(0) + 6, 1088 * S, 600 * S - 6, [[0, '#1b2b3a'], [1, '#0b131a']]);
-    for (let i = 1; i < 6; i++) cv.fillRect(kx(416), ky(i * 100), 1088 * S, 1, '#ffffff10');
-    cv.text(m.centreLabel, kx(960), ky(300) - 4, 19, '#8fa9bf', { align: 'center', literal: true });
-    cv.text(m.wazeLine, kx(960), ky(300) + 22, 15, '#5f7486', { align: 'center', literal: true });
+    // The map (Google Maps / Waze app, BMW map, lyrics) and BMW's bottom strip.
+    const covered = layout !== 'stock' && m.cover !== false;
+    const win = covered ? (m.centreView === 'closed' ? null : L.MAP_WINDOW) : { x: 416, y: 0, w: 1088, h: 600, r: 0 };
+    if (win) {
+        cv.gradientRect(kx(win.x), ky(win.y) + (win.y ? 0 : 6), win.w * S, win.h * S - (win.y ? 0 : 6), [[0, '#1b2b3a'], [1, '#0b131a']]);
+        for (let i = 1; i < 6; i++) if (i * 100 > win.y && i * 100 < win.y + win.h) cv.fillRect(kx(win.x), ky(i * 100), win.w * S, 1, '#ffffff10');
+        if (covered) cv.strokeRoundRect(kx(win.x), ky(win.y), win.w * S, win.h * S, win.r * S, 2, accentHex + 'a0');
+        cv.text(m.centreLabel, kx(960), ky(320) - 4, 17, '#8fa9bf', { align: 'center', literal: true });
+        cv.text(m.wazeLine, kx(960), ky(320) + 20, 13, '#5f7486', { align: 'center', literal: true });
+    }
     cv.fillRect(MINI.x + 12, ky(604), MINI.w - 24, 1, '#ffffff18');
     cv.text('BMW bottom strip', kx(960), ky(668), 14, '#3f4a55', { align: 'center', literal: true });
     if (layout === 'stock') {
@@ -39,12 +44,6 @@ function drawMiniature(cv, t, m) {
         cv.text('BMW original instruments', kx(1708), ky(330), 18, '#5f6c78', { align: 'center', literal: true });
         return;
     }
-    // Cover plates with the accent light edge that frames the map window.
-    L.COVERS.forEach(c => {
-        cv.roundRect(kx(c.x), ky(c.y), c.w * S, c.h * S, 14, layout === 'cockpit' ? '#000000' : '#0a1018');
-        const ex = c.inner === 'right' ? kx(c.x + c.w) - 3 : kx(c.x) + 1;
-        cv.gradientRect(ex, ky(c.y + 70), 2, (c.h - 140) * S, [[0, accentHex + '00'], [0.5, accentHex + 'b0'], [1, accentHex + '00']]);
-    });
     if (m.st.introPlaying) {
         // Mirrors what the KOMBI shows: the intro covers sides and centre.
         cv.gradientRect(MINI.x + 4, ky(48), MINI.w - 8, 548 * S, [[0, '#190634'], [0.55, '#6a1a62'], [1, '#ff7a4a']]);
@@ -97,7 +96,7 @@ function renderMainPage(cv, t, G, m) {
     const st = m.st;
     G.frame(cv, t, ['Custom Cluster'], 0, [{ text: st.ready ? 'RENDERER READY' : 'RENDERER OFFLINE' }]);
     const intro = st.introPlaying, inKombi = st.panelActive;
-    m.centreLabel = intro ? 'Start-up intro playing' : 'Waze / BMW map / Lyrics';
+    m.centreLabel = intro ? 'Start-up intro playing' : 'Maps app / BMW map';
     m.wazeLine = m.waze || '';
     drawMiniature(cv, t, m);
     cv.text((NAMES[m.layout] || m.layout || 'Unknown').toUpperCase(), MINI.x + 22, MINI.y + 30, 17, '#c9d4de', { font: 'bold', spacing: 1.3, literal: true });

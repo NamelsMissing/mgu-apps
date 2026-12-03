@@ -97,7 +97,7 @@ try {
         assert.strictEqual(c.armPanel(), true, 'parked test starts');
         assert.strictEqual(intros().length, 0, 'no intro layer (' + intro + ')');
         assert.strictEqual(c.status().introPlaying, false);
-        assert.ok(ours().every(l => l.x + l.w <= 416 || l.x >= 1504), 'layout keeps the centre free');
+        assert.ok(ours().every(l => l.w === 1920 || l.x + l.w <= 416 || l.x >= 1504), 'only the backdrop crosses the centre');
         c.restoreOriginal();
     }
     c.settings(settings());

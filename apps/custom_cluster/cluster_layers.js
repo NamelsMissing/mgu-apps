@@ -310,7 +310,7 @@ class ClusterLayers {
                  previous.rgbBlue !== options.rgbBlue ||
                  previous.colorBrightness !== options.colorBrightness ||
                  previous.cycleSeconds !== options.cycleSeconds ||
-                 previous.coverOriginal !== options.coverOriginal ||
+                 previous.coverOriginal !== options.coverOriginal || previous.centreView !== options.centreView ||
                  [1,2,3,4,5,6,7,8,9,10,11,12].some(n => previous['ambient' + n] !== options['ambient' + n]))))
             this.disarm('Panel settings changed');
         // A changed setting is a new decision: an automatic display may try again.

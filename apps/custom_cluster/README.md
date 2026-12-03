@@ -1,4 +1,13 @@
-# Custom Cluster 0.8.0 — BMW G21 / MGU iDrive 7
+# Custom Cluster 0.8.1 — BMW G21 / MGU iDrive 7
+
+
+## 0.8.1 — cover the whole KOMBI (fix after the car photos of 03.12.2026)
+
+With the map shown in the KOMBI (maps app, formerly Waze — now Google Maps — or BMW's map), BMW draws its speed and RPM scales at the top centre (200/260, 6/5 or 100/80/60) and the digital speed "0 km/h" next to the map — in COMFORT as in SPORT. The 0.8.0 side plates left all of that visible beside our dials.
+- **One black backdrop** (x 0..1920, y 0..600, one cheap effect layer, z 0) replaces the two side plates for every layout incl. 6WB. It ends above BMW's bottom strip, so the speed-limit sign, fuel gauge, range, time, gear, outside temperature and Check Control line stay visible (measured on the photos: all below y ≈ 610). Warning lights are drawn by the KOMBI above the panel slot (the (P) and the light symbols stayed on top in the photos).
+- **Centre** (new setting *Centre of the KOMBI*): *Window for the map* (default) — a rounded window x 740..1180, y 110..586 with an accent rim, clear of BMW's digital speed (ends x ≈ 700) and its top-right scale (starts x ≈ 1220); or *Closed* (all black).
+- Main page miniature shows the backdrop and the window; "Waze" renamed to maps app in the texts.
+- **Not verified on the car:** whether BMW's own graphics are fully hidden and whether Check Control pop-ups in the centre still show above the panel (Cluster Layouts lists this as unverified too). Check parked before driving with *Always*.
 
 
 ## 0.8.0 — Live Cockpit in any colour, ambient light, also while driving

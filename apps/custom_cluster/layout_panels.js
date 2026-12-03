@@ -51,7 +51,36 @@ void main(){
   float a=1.0-smoothstep(0.36,0.48,length(v_uv-vec2(0.5)));
   gl_FragColor=vec4(u_color.rgb,a);
 }`;
-// Opaque plate with rounded corners. The edge facing the map fades out over
+// 0.8.1: one black backdrop over the whole KOMBI instead of two side plates.
+// On the car (03.12.2026) BMW's SPORT view draws its speed/RPM scales at the
+// top centre and the digital speed beside the map: the side plates left them
+// visible. The backdrop ends at y 600, above BMW's bottom strip (speed limit
+// sign, range, time, gear, Check Control line). Warning lights are drawn by
+// the KOMBI above the panel slot (seen on the photos: (P) and the light
+// symbols stayed on top). Optional centre window for Waze / BMW map, kept
+// clear of BMW's own digital speed (x < 720) and its top scales (y < 110).
+const BACKDROP={x:0,y:0,w:1920,h:600};
+const MAP_WINDOW={x:740,y:110,w:440,h:476,r:40};
+function backdropShader(){
+    const c=[(MAP_WINDOW.x+MAP_WINDOW.w/2)/100,(MAP_WINDOW.y+MAP_WINDOW.h/2)/100];
+    const hs=[MAP_WINDOW.w/200-MAP_WINDOW.r/100,MAP_WINDOW.h/200-MAP_WINDOW.r/100];
+    return `#version 100
+precision mediump float;
+varying vec2 v_uv;
+uniform vec4 u_color;
+uniform vec4 u_accent;
+uniform float u_window;
+void main(){
+  vec2 p=v_uv*vec2(${glsl(BACKDROP.w/100)},${glsl(BACKDROP.h/100)});
+  vec2 q=abs(p-vec2(${glsl(c[0])},${glsl(c[1])}))-vec2(${glsl(hs[0])},${glsl(hs[1])});
+  float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-${glsl(MAP_WINDOW.r/100)};
+  float hole=(1.0-smoothstep(-0.08,0.0,d))*u_window;
+  float ring=u_window*u_accent.a*exp(-abs(d)*14.0);
+  vec3 col=mix(u_color.rgb,u_accent.rgb,clamp(ring,0.0,1.0));
+  gl_FragColor=vec4(col,max(u_color.a*(1.0-hole),clamp(ring,0.0,1.0)*0.85));
+}`;
+}
+// Opaque plate with rounded corners (until 0.8.0; kept for the 6WB preview). The edge facing the map fades out over
 // 28 px so the map window is not framed by a hard black line.
 // All shader maths stays in normalised units: KOMBI GPUs may implement
 // mediump as fp16, where squared pixel distances would overflow.
@@ -337,18 +366,11 @@ function buildLayout(cr,target,data,options,accent,accentHex,track,CanvasOverrid
     const Canvas=CanvasOverride||require('./kit/canvas').Canvas, layout=options.layout;
     if(!NAMES[layout])throw Error('Unsupported panel layout '+layout);
     const cover=options.coverOriginal!==false;
-    const parts=[],platesRefs=[];
+    const parts=[];
+    const backdrop=cover?buildBackdrop(cr,target,options,accent,track):0;
     SIDES.forEach((side,i)=>{
         const common={target,klass:'overlay',contend:false,guide_hold:false,visible:false};
-        const z=i*4;
-        if(cover){
-            const c=COVERS[i];
-            const plate=cr.effect(Object.assign({},common,{x:c.x,y:c.y,w:c.w,h:c.h,z,fs:coverShader(c.inner)}));
-            if(!plate)throw Error(layout+' cover refused');track(plate);
-            cr.uniform(plate,'u_color',(layout==='cockpit'?[0,0,0]:COVER_RGB).concat([1]));
-            cr.uniform(plate,'u_accent',edgeColor(accent));
-            platesRefs.push(plate);
-        }
+        const z=1+i*4;
         const img=face(layout,side,accentHex,Canvas);
         const ref=cr.image(Object.assign({},common,{x:side.x,y:side.y,w:DRAW,h:DRAW,z:z+1,iw:SIZE,ih:SIZE,sampling:'bilinear'}));
         if(!ref)throw Error(layout+' face refused');track(ref);
@@ -368,7 +390,7 @@ function buildLayout(cr,target,data,options,accent,accentHex,track,CanvasOverrid
             w:READ_BOX.w,h:READ_BOX.h,z:z+3,iw:READ_W,ih:READ_H,sampling:'bilinear'}));
         if(!read)throw Error(layout+' readout refused');track(read);
         if(!cr.pixels(read,null,Buffer.from(readout(side,data,accentHex,Canvas,layout).d)))throw Error(layout+' readout pixels refused');
-        parts.push({side,layout,face:ref,plate:platesRefs[i]||0,read,progress,motion:motion||null,
+        parts.push({side,layout,face:ref,plate:i===0?backdrop:0,read,progress,motion:motion||null,
             last:valueKey(side,data),lastValue:v,lastColor:accentHex,Canvas});
     });
     return parts;
@@ -445,6 +467,17 @@ function bandHex(layout,hex){
     const v=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
     return '#'+bandColor(layout,v.concat([1])).slice(0,3).map(x=>('0'+Math.round(x*255).toString(16)).slice(-2)).join('');
 }
+/** The black backdrop (one layer, z 0). Centre window open unless options.centreView==='closed'. */
+function buildBackdrop(cr,target,options,accent,track){
+    const ref=cr.effect({target,klass:'overlay',contend:false,guide_hold:false,visible:false,
+        x:BACKDROP.x,y:BACKDROP.y,w:BACKDROP.w,h:BACKDROP.h,z:0,fs:backdropShader()});
+    if(!ref)throw Error('backdrop refused');
+    track(ref);
+    cr.uniform(ref,'u_color',[0,0,0,1]);
+    cr.uniform(ref,'u_accent',edgeColor(accent));
+    cr.uniform(ref,'u_window',[options.centreView==='closed'?0:1]);
+    return ref;
+}
 // Accent light edge: the instrument colour, dimmed so it frames, not glares.
 function edgeColor(accent){const a=accent||[0,0,0,0];return [a[0],a[1],a[2],0.55];}
 /** Dial contours in panel pixels, for the start-up intro to draw in. */
@@ -452,5 +485,5 @@ function outlines(layout){
     const base=layout==='classic'||layout==='sixwb'?'classic':'oem';
     return SIDES.map(side=>path(base,side).map(p=>[side.x+p[0]*DRAW/U,side.y+p[1]*DRAW/U]));
 }
-module.exports={bandColor,bandHex,paintFace,paintReadout,scaled,buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
+module.exports={BACKDROP,MAP_WINDOW,backdropShader,buildBackdrop,bandColor,bandHex,paintFace,paintReadout,scaled,buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
     progressShader,coverShader,infoText,gearText,NAMES,SIDES,COVERS,SIZE,DRAW,READ_W,READ_H,ticks,fraction,DOT_FS};

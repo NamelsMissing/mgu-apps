@@ -15,18 +15,17 @@ const cr={
 };
 const data={speed:0,rpm:790};
 const needles=buildDials(cr,'panel',data,{sixwbTheme:'comfort'},[1,1,1,1],'#fff',r=>refs.push(r),Canvas);
-// Default 0.6.7: cover plate + face + needle per side.
-assert.deepStrictEqual(refs,[1,2,3,4,5,6]);
-assert.ok(ops.filter(x=>x[0]==='effect'&&/u_color/.test(x[2].fs)&&x[2].w===404).every(x=>
-    x[2].y>=48&&x[2].y+x[2].h<600),'cover plates bounded');
+// 0.8.1: one backdrop over the whole KOMBI + face + needle per side.
+assert.deepStrictEqual(refs,[1,2,3,4,5]);
+assert.ok(ops.filter(x=>x[0]==='effect'&&x[2].w===1920).every(x=>x[2].y===0&&x[2].h===600&&x[2].z===0),'backdrop above the bottom strip');
 assert.strictEqual(needles.length,2);
 assert.equal(ops.filter(x=>x[0]==='pixels').length,2);
 assert.ok(ops.filter(x=>x[0]==='image'||x[0]==='effect').every(x=>
-    x[2].visible===false && x[2].contend===false && (x[2].x+x[2].w<=416||x[2].x>=1504)));
+    x[2].visible===false && x[2].contend===false && (x[2].w===1920||x[2].x+x[2].w<=416||x[2].x>=1504)));
 assert.ok(POSITIONS.every(p=>p.y+DRAW_SIZE<600));
 const before=ops.length;updateDials(cr,needles,data);assert.equal(ops.length,before);
 updateDials(cr,needles,{speed:0,rpm:1500});
-assert.deepStrictEqual(ops[ops.length-1],['uniform',6,'u_fraction',[0.3]]);
+assert.deepStrictEqual(ops[ops.length-1],['uniform',5,'u_fraction',[0.3]]);
 assert.throws(()=>updateDials(cr,needles,{speed:NaN,rpm:1500}),/Invalid real speed/);
 {
     const r2=[];let n2=0;
