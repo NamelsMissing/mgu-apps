@@ -28,7 +28,7 @@
       "id": "eco_coach",
       "kind": "app",
       "title": "Eco Coach",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "path": "apps/eco_coach",
       "icon": "icon.png",
       "mguHmi": [

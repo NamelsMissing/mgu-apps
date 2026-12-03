@@ -125,7 +125,7 @@ function test(cv, t, v, ctl) {
     if (!T.active) {
         let y = Y0 + 84;
         y += para(cv, t, T.complete ? 'Test complete. The results are on Speed map and Findings; drive it again any time to add more.' :
-            'Fills your personal consumption map: steady speeds in two gears, three ways to accelerate, two ways to roll out, ECO PRO against Comfort.', 48, y, 710, 24, t.text, 3) + 12;
+            'Fills your personal consumption map: steady speeds in two gears, three ways to accelerate, two ways to roll out, ECO PRO and Sport against Comfort.', 48, y, 710, 24, t.text, 3) + 12;
         y += para(cv, t, 'Start while parked. Then just drive: the app recognises each part by itself - no touching while driving. Use the cruise control, drive each speed in both directions on a quiet, level road, only where it is legal and safe.', 48, y, 710, 21, t.dim, 4) + 18;
         G.button(cv, t, 48, 430, 300, 54, T.canStart ? 'Start test' : 'Park to start', T.canStart ? ctl.start : null, { primary: T.canStart, key: 'start' });
         if (T.any) G.button(cv, t, 368, 430, 300, 54, 'Clear results', ctl.clear, { confirm: true, key: 'clear' });

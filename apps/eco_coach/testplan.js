@@ -8,7 +8,8 @@
  * fits it:
  *   cruise  c<speed>a / c<speed>l   steady at 50 70 90 110 130 (150) km/h in the gearbox's own gear (a) and
  *                                   one gear lower (l): what speed and gear cost
- *   mode    m100eco / m100comfort   steady at 100 km/h in ECO PRO and in Comfort
+ *   mode    m100eco / m100comfort / m100sport   steady at 100 km/h in ECO PRO, Comfort and Sport (Sport
+ *                                   only once the car reported Sport)
  *   accel   aGentle aMedium aBrisk  from 35 up to 75 km/h, sorted by the mean acceleration
  *   coast   kSail kOverrun          from 95 down to 65 km/h without the pedal, in neutral / coasting (sail) or
  *                                   in gear with the fuel cut-off (overrun)
@@ -16,6 +17,10 @@
  * the target with a standard deviation under 1.5 km/h, no gear change, a fuel figure every second, the
  * engine warm, and the road within ±3 % (when the slope is known). Drive each cell in both directions of
  * the same road where you can: the model takes the slope out, both directions take out the wind.
+ *
+ * Sport counts as well: the gearbox picks lower gears there, so the own gear is learned per mode (Sport
+ * apart from ECO PRO / Comfort) and "one gear lower" is always one below the gear of the mode driven. In
+ * the findings, cruise windows driven in Sport are taken to Comfort by the model (when it knows Sport).
  */
 const { round, mean, isNum, LIMITS } = require('./model');
 
@@ -34,6 +39,7 @@ function cells(speeds, withMode) {
     if (withMode !== false) {
         out.push({ id: 'm100eco', kind: 'mode', v: 100, mode: 'eco', label: '100 km/h in ECO PRO' });
         out.push({ id: 'm100comfort', kind: 'mode', v: 100, mode: 'comfort', label: '100 km/h in Comfort' });
+        out.push({ id: 'm100sport', kind: 'mode', v: 100, mode: 'sport', label: '100 km/h in Sport' });
     }
     STYLE.forEach(([id, name]) => out.push({ id, kind: 'accel', style: name.toLowerCase(), label: name + ' acceleration ' + ACCEL.from + '-' + ACCEL.to }));
     out.push({ id: 'kSail', kind: 'coast', how: 'sail', label: 'Coast in neutral ' + COAST.from + '-' + COAST.to });
@@ -43,7 +49,8 @@ function cells(speeds, withMode) {
 
 class TestPlan {
     /**
-     * opts = { speeds: [50, 70, 90, 110, 130], winS: 20, need: 2, results (saved), autoGear (saved) }
+     * opts = { speeds: [50, 70, 90, 110, 130], winS: 20, need: 2, results (saved), autoGear (saved),
+     *         autoGearSport (saved: the own gear per speed in Sport) }
      */
     constructor(opts) {
         opts = opts || {};
@@ -53,19 +60,25 @@ class TestPlan {
         this.cells = cells(this.speeds, opts.withMode);
         this.results = opts.results && typeof opts.results === 'object' ? opts.results : {};
         this.autoGear = opts.autoGear && typeof opts.autoGear === 'object' ? opts.autoGear : {};
+        this.autoGearSport = opts.autoGearSport && typeof opts.autoGearSport === 'object' ? opts.autoGearSport : {};
         this.active = !!opts.active;
         this.win = null; this.accel = null; this.coast = null; this.last = null; this.prev = null;
         this.modeSeen = false;
+        this.sportSeen = false;
     }
     start() { this.active = true; this.win = null; this.accel = null; this.coast = null; this.last = null; }
     stop() { this.active = false; this.win = null; this.accel = null; this.coast = null; }
-    clear() { this.results = {}; this.autoGear = {}; this.last = null; this.win = null; }
+    clear() { this.results = {}; this.autoGear = {}; this.autoGearSport = {}; this.last = null; this.win = null; }
 
     count(id) { return (this.results[id] || []).length; }
     done(id) { return this.count(id) >= this.need; }
     cell(id) { return this.cells.find((c) => c.id === id); }
-    /** the cells that can be measured in this car (mode cells only once a driving mode came) */
-    usable() { return this.cells.filter((c) => c.kind !== 'mode' || this.modeSeen); }
+    /** the cells that can be measured in this car (mode cells only once a driving mode came, Sport only once Sport came) */
+    usable() {
+        return this.cells.filter((c) => c.kind !== 'mode' || (this.modeSeen && (c.mode !== 'sport' || this.sportSeen || this.count(c.id) > 0)));
+    }
+    /** the own gear (the gearbox's choice in D) per speed for the mode of tick k */
+    _gears(k) { return k && k.mode === 'sport' ? this.autoGearSport : this.autoGear; }
     progress() { const u = this.usable(); return { done: u.filter((c) => this.done(c.id)).length, of: u.length }; }
     complete() { return this.usable().every((c) => this.done(c.id)); }
 
@@ -73,7 +86,7 @@ class TestPlan {
     _fail(id, why, at) { this.last = { id, ok: false, why, at }; }
 
     /** The next thing to drive: { text, cell } (null when everything is done). */
-    next(v) {
+    next(v, mode) {
         const open = this.usable().filter((c) => !this.done(c.id));
         if (!open.length) return null;
         const cruise = open.filter((c) => c.kind === 'cruise' || c.kind === 'mode');
@@ -83,8 +96,9 @@ class TestPlan {
             cruise.sort((a, b) => Math.abs(a.v - now) - Math.abs(b.v - now) || (a.variant === 'low') - (b.variant === 'low'));
             const c = cruise[0];
             let how = 'cruise control, ';
-            if (c.kind === 'mode') how += c.mode === 'eco' ? 'ECO PRO' : 'Comfort';
-            else if (c.variant === 'low') how += isNum(this.autoGear[c.v]) ? 'gear ' + (this.autoGear[c.v] - 1) + ' (M/S, paddles)' : 'first in D, then one gear lower';
+            const own = this._gears({ mode })[c.v];
+            if (c.kind === 'mode') how += c.mode === 'eco' ? 'ECO PRO' : c.mode === 'sport' ? 'Sport' : 'Comfort';
+            else if (c.variant === 'low') how += isNum(own) ? 'gear ' + (own - 1) + ' (M/S, paddles)' : 'first in D, then one gear lower';
             else how += 'D';
             return { text: 'Hold ' + c.v + ' km/h - ' + how, cell: c };
         }
@@ -96,6 +110,7 @@ class TestPlan {
     /** One tick (model.js format). Returns what is being measured now: { kind, id, label, progress } or null. */
     feed(k) {
         if (k.mode) this.modeSeen = true;
+        if (k.mode === 'sport') this.sportSeen = true;
         const prev = this.prev;
         this.prev = k;
         if (!this.active) return null;
@@ -116,11 +131,12 @@ class TestPlan {
     }
     _cellFor(target, k) {
         if (target === 100 && this.speeds.indexOf(100) < 0) {
-            const id = k.mode === 'eco' ? 'm100eco' : k.mode === 'comfort' ? 'm100comfort' : null;
+            const id = k.mode === 'eco' ? 'm100eco' : k.mode === 'comfort' ? 'm100comfort' : k.mode === 'sport' ? 'm100sport' : null;
             return id && !this.done(id) ? id : null;
         }
-        // the gearbox's own gear at this speed: the first window in D sets it (the driver starts in D)
-        const own = this.autoGear[target];
+        // the gearbox's own gear at this speed: the first window in D sets it (the driver starts in D);
+        // Sport keeps its own table, it holds lower gears
+        const own = this._gears(k)[target];
         let variant = 'auto';
         if (isNum(own) && isNum(k.gear)) {
             if (k.gear === own - 1) variant = 'low';
@@ -135,12 +151,12 @@ class TestPlan {
             !(isNum(k.coolant) && k.coolant < LIMITS.coldEngine) && !(isNum(k.slope) && Math.abs(k.slope) > 0.03);
         const id = steady ? this._cellFor(target, k) : null;
         const w = this.win;
-        if (w && (!id || id !== w.id || (k.gear || null) !== w.gear)) {
+        if (w && (!id || id !== w.id || (k.gear || null) !== w.gear || (k.mode || null) !== w.mode)) {
             if (w.ticks.length >= SETTLE_S + this.winS * 0.5) this._fail(w.id, this._why(k, target, w), k.t);
             this.win = null;
         }
         if (!id) return null;
-        if (!this.win) this.win = { id, target, gear: k.gear || null, ticks: [] };
+        if (!this.win) this.win = { id, target, gear: k.gear || null, mode: k.mode || null, ticks: [] };
         this.win.ticks.push(k);
         const n = this.win.ticks.length - SETTLE_S;
         if (n >= this.winS) {
@@ -153,7 +169,8 @@ class TestPlan {
             const r = { at: k.t, v: round(v, 2), sd: round(sd, 2), lph: round(lph, 3), l100: round(lph / v * 100, 3), gear: k.gear || null,
                 slope: sl.length ? round(mean(sl), 4) : null, outside: isNum(k.outside) ? k.outside : null, coolant: isNum(k.coolant) ? k.coolant : null,
                 mode: k.mode || null, ac: typeof k.ac === 'boolean' ? k.ac : null, rpm: isNum(k.rpm) ? Math.round(k.rpm) : null, n: ticks.length };
-            if (cid[0] === 'c' && cid.slice(-1) === 'a' && isNum(k.gear) && !isNum(this.autoGear[target])) this.autoGear[target] = k.gear;
+            const gears = this._gears(k);
+            if (cid[0] === 'c' && cid.slice(-1) === 'a' && isNum(k.gear) && !isNum(gears[target])) gears[target] = k.gear;
             this._add(cid, r);
             return null;
         }
@@ -163,6 +180,7 @@ class TestPlan {
     _why(k, target, w) {
         if (target === null) return 'speed left ' + w.target + ' ±4 km/h';
         if ((k.gear || null) !== w.gear) return 'gear changed';
+        if ((k.mode || null) !== w.mode) return 'driving mode changed';
         if (!isNum(k.lph)) return 'no fuel figure';
         if (isNum(k.slope) && Math.abs(k.slope) > 0.03) return 'road too steep';
         return 'not steady';
@@ -226,21 +244,26 @@ class TestPlan {
         return { kind: 'coast', id: 'coast', label: 'Rolling ' + Math.round(r.v0) + ' -> ' + COAST.to + ' km/h', progress: Math.max(0, (r.v0 - k.v) / (r.v0 - COAST.to)) };
     }
 
-    toJSON() { return { results: this.results, autoGear: this.autoGear, active: this.active }; }
+    toJSON() { return { results: this.results, autoGear: this.autoGear, autoGearSport: this.autoGearSport, active: this.active }; }
 }
 
 /* ---------------- what the test found ---------------- */
 
 /**
  * mean of a result field over a cell's windows; for l/100 km with a model that knows the slope, each window
- * is first taken to a level road (what the slope added, by the model, taken off)
+ * is first taken to a level road (what the slope added, by the model, taken off); for the cruise cells
+ * (toComfort) a window driven in Sport is also taken to Comfort, when the model knows what Sport costs
  */
-function cellMean(results, id, f, model) {
+function cellMean(results, id, f, model, toComfort) {
     const a = (results[id] || []).map((r) => {
         let x = r[f];
         if (f === 'l100' && isNum(x) && model && model.ok && model.coef.slope !== undefined && isNum(r.slope)) {
             const flat = model.l100(r.v, { slope: 0 }), tilted = model.l100(r.v, { slope: r.slope });
             if (isNum(flat) && isNum(tilted)) x -= tilted - flat;
+        }
+        if (toComfort && f === 'l100' && isNum(x) && r.mode === 'sport' && model && model.ok && model.coef.sport !== undefined) {
+            const comfort = model.l100(r.v, { mode: 'comfort' }), sport = model.l100(r.v, { mode: 'sport' });
+            if (isNum(comfort) && isNum(sport)) x -= sport - comfort;
         }
         return x;
     }).filter(isNum);
@@ -253,13 +276,13 @@ function cellMean(results, id, f, model) {
  *   accel:  [{ style, ml, secs, km, mlEq, secsEq }]   fuel and time to reach 75 km/h, made comparable: every run
  *                                                    taken to the same distance (the rest at cruise to 75 km/h)
  *   coast:  [{ how, ml, km, mlEq }]                 the same for the roll-out (the rest at 65 km/h)
- *   mode:   { eco, comfort, pct }
+ *   mode:   { eco, comfort, sport, pct, sportPct }   pct: ECO PRO against Comfort, sportPct: Sport against Comfort
  * }; model (optional, model.js) gives the cruise consumption used to make runs comparable.
  */
 function findings(plan, model) {
     const R = plan.results, out = { speeds: [], accel: [], coast: [], mode: null };
     for (const v of plan.speeds) {
-        const auto = cellMean(R, 'c' + v + 'a', 'l100', model), low = cellMean(R, 'c' + v + 'l', 'l100', model);
+        const auto = cellMean(R, 'c' + v + 'a', 'l100', model, true), low = cellMean(R, 'c' + v + 'l', 'l100', model, true);
         if (auto === null && low === null) continue;
         out.speeds.push({ v, auto, low, lowPct: auto && low ? (low - auto) / auto * 100 : null, gearAuto: plan.autoGear[v] || null });
     }
@@ -285,8 +308,11 @@ function findings(plan, model) {
     };
     out.accel = equalise(runs(STYLE.map((s) => [s[0], s[1]]), 'style'), ACCEL.to);
     out.coast = equalise(runs([['kSail', 'Neutral / coasting'], ['kOverrun', 'In gear (cut-off)']], 'how'), COAST.to);
-    const eco = cellMean(R, 'm100eco', 'l100', model), comfort = cellMean(R, 'm100comfort', 'l100', model);
-    if (eco !== null || comfort !== null) out.mode = { eco, comfort, pct: eco && comfort ? (eco - comfort) / comfort * 100 : null };
+    const eco = cellMean(R, 'm100eco', 'l100', model), comfort = cellMean(R, 'm100comfort', 'l100', model), sport = cellMean(R, 'm100sport', 'l100', model);
+    if (eco !== null || comfort !== null || sport !== null) {
+        out.mode = { eco, comfort, sport, pct: eco && comfort ? (eco - comfort) / comfort * 100 : null,
+            sportPct: sport && comfort ? (sport - comfort) / comfort * 100 : null };
+    }
     return out;
 }
 

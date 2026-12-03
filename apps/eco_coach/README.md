@@ -14,7 +14,7 @@ Built with the `cauliflowermossgrape/idrive7-apps` kit, installable through MGU 
 | **Trips** | The last trips with km, l/100 km, cost, score and outside temperature. The last trip's score is split into acceleration, anticipation, gear / rpm, idling and speed, with up to three concrete tips. |
 | **Speed map** | Your consumption model as l/100 km over speed (level road, 15 °C, warm engine), the everyday median per 10 km/h, the test windows as dots, the sweet spot, and the most economical gear per speed band. |
 | **Test** | The interactive consumption test: what to drive next, what is being measured, and which parts are done. |
-| **Findings** | What each factor costs at 100 km/h (+10 km/h, 10 °C colder, 1 % uphill, cold engine, ECO PRO, Sport, A/C) and what your test showed (lower gear, acceleration, roll-out, ECO PRO vs Comfort, sweet spot). |
+| **Findings** | What each factor costs at 100 km/h (+10 km/h, 10 °C colder, 1 % uphill, cold engine, ECO PRO, Sport, A/C) and what your test showed (lower gear, acceleration, roll-out, ECO PRO and Sport vs Comfort, sweet spot). |
 
 ## The interactive consumption test
 
@@ -24,9 +24,11 @@ Start it **while parked** (Test page, or the *Start / stop consumption test* but
 | --- | --- | --- |
 | Steady 50 / 70 / 90 / 110 / 130 (150) km/h, **own gear** | speed within ±4 km/h of the target, in D | 20 s (setting: 20/30/45 s) after 3 s settling: speed SD < 1.5 km/h, same gear, fuel figure every second, coolant ≥ 70 °C, slope within ±3 % |
 | The same speeds **one gear lower** | the gear is one below the gear measured in D at that speed (M/S mode, paddles) | as above |
-| 100 km/h in **ECO PRO** and in **Comfort** | driving-mode signal | as above |
+| 100 km/h in **ECO PRO**, **Comfort** and **Sport** (Sport once the car reported it) | driving-mode signal | as above |
 | Accelerating 35 → 75 km/h: **gentle / medium / brisk** | start at ≤ 35 km/h, sorted by mean acceleration (< 1, 1–2, > 2 m/s²) | reaches 75 km/h with a fuel figure in ≥ 90 % of the seconds |
 | Rolling out 95 → 65 km/h: **neutral / coasting** and **in gear** (fuel cut-off) | no pedal, slowing down; neutral = selector N or engine at idle speed while rolling | reaches 65 km/h without pedal or hard braking |
+
+The test also runs in **Sport**. Sport holds lower gears, so the app learns the own gear per speed separately for Sport, and "one gear lower" is always one below the gear of the mode you drive. A window ends if the driving mode changes. In the findings, cruise windows driven in Sport are taken to Comfort by your model once it knows what Sport costs.
 
 Every part is needed twice. Accelerations and roll-outs are compared **over the same distance**. The shorter runs get the missing distance added at a steady 75 or 65 km/h, using your own model. Otherwise "brisk" or "in gear" would look cheaper just because they cover less road.
 

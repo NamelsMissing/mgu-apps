@@ -358,10 +358,14 @@ mgu.run({
             const binPts = Object.keys(bins).map(Number).sort((a, b) => a - b).filter((b) => bins[b].length >= 5).map((b) => [b, median(bins[b])]);
             const testPts = P.samples(p).map((s) => [s.v, s.l100]);
             // test page
-            const prog = p.progress(), nx = p.next(k ? k.v : 0);
+            const prog = p.progress(), nx = p.next(k ? k.v : 0, k ? k.mode : null);
             const rows = [];
             for (const v of p.speeds) rows.push({ name: v + ' km/h', cells: [{ short: 'own gear', count: p.count('c' + v + 'a'), need: p.need }, { short: 'gear lower', count: p.count('c' + v + 'l'), need: p.need }] });
-            if (p.modeSeen) rows.push({ name: '100 km/h', cells: [{ short: 'ECO PRO', count: p.count('m100eco'), need: p.need }, { short: 'Comfort', count: p.count('m100comfort'), need: p.need }] });
+            if (p.modeSeen) {
+                const mc = [{ short: 'ECO PRO', count: p.count('m100eco'), need: p.need }, { short: 'Comfort', count: p.count('m100comfort'), need: p.need }];
+                if (p.usable().some((c) => c.id === 'm100sport')) mc.push({ short: 'Sport', count: p.count('m100sport'), need: p.need });
+                rows.push({ name: '100 km/h', cells: mc });
+            }
             rows.push({ name: '35-75 km/h', cells: P.STYLE.map((s) => ({ short: s[1], count: p.count(s[0]), need: p.need })) });
             rows.push({ name: '95-65 km/h', cells: [{ short: 'Neutral', count: p.count('kSail'), need: p.need }, { short: 'In gear', count: p.count('kOverrun'), need: p.need }] });
             const lastRes = p.last && Date.now() - p.last.at < 120000 ? {
@@ -384,6 +388,7 @@ mgu.run({
                 found.push('Rolling out from ' + P.COAST.from + ' km/h (same distance): ' + co.map((r) => r.how.toLowerCase() + ' ' + r.mlEq.toFixed(0) + ' ml').join(', ') + ' - ' + best.how.toLowerCase() + ' is best.');
             }
             if (fnd.mode && isNum(fnd.mode.pct)) found.push('ECO PRO against Comfort at 100 km/h: ' + (fnd.mode.pct >= 0 ? '+' : '') + fnd.mode.pct.toFixed(1) + ' %.');
+            if (fnd.mode && isNum(fnd.mode.sportPct)) found.push('Sport against Comfort at 100 km/h: ' + (fnd.mode.sportPct >= 0 ? '+' : '') + fnd.mode.sportPct.toFixed(1) + ' %.');
             if (sweet) found.push('Least fuel per km at ' + sweet.v + ' km/h (' + sweet.l100.toFixed(1) + ' l/100 km)' + (sweet.inside ? '.' : ', at the edge of what you drove.'));
             // source
             const src = d ? 'demo' : k && k.src, srcText = d ? 'Demo data - simulated car, not your figures' : src === 'signal' ? 'Fuel: car signal (scale learned)' :

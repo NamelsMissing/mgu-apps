@@ -149,7 +149,8 @@ function testProgram(speeds) {
         }
     }
     p.push({ to: 100, a: 1 }, { mode: 'eco' }, { cruise: 100, secs: 30 }, { turn: true }, { cruise: 100, secs: 30 },
-        { mode: 'comfort' }, { cruise: 100, secs: 30 }, { turn: true }, { cruise: 100, secs: 30 });
+        { mode: 'comfort' }, { cruise: 100, secs: 30 }, { turn: true }, { cruise: 100, secs: 30 },
+        { mode: 'sport' }, { cruise: 100, secs: 30 }, { turn: true }, { cruise: 100, secs: 30 }, { mode: 'comfort' });
     for (const a of [0.7, 0.7, 1.5, 1.5, 2.8, 2.8]) p.push({ to: 30, a: 2 }, { cruise: 30, secs: 4, cc: false }, { to: 80, a });
     for (const sail of [true, true, false, false]) p.push({ to: 100, a: 1.2 }, { cruise: 100, secs: 3, cc: false }, { coast: 62, sail }, { cruise: 62, secs: 4, cc: false });
     p.push({ to: 0, a: 2 }, { off: 600 });

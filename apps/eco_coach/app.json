@@ -2,7 +2,7 @@
   "id": "eco_coach",
   "title": "Eco Coach",
   "description": "Analyses your driving for fuel, learns your car's consumption by speed, gear, slope, temperature and driving mode, and runs an interactive consumption test that finds your most economical speed, gear, acceleration and roll-out. Diesel and petrol. Read only.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "vendor": "NamelsMissing",
   "loggingId": "OAEC",
   "iconGlyph": "ECO",

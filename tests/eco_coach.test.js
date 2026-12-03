@@ -163,7 +163,32 @@ test('findings: lower gear costs, comparable accelerations and roll-outs', () =>
     const sail = f.coast.find((x) => /neutral/i.test(x.how)), cut = f.coast.find((x) => /gear/i.test(x.how));
     assert(cut.ml < 1, 'fuel cut-off burns nothing while rolling');
     assert(sail.km > cut.km, 'neutral rolls further');
-    assert(f.mode && f.mode.eco > 0 && f.mode.comfort > 0);
+    assert(f.mode && f.mode.eco > 0 && f.mode.comfort > 0 && f.mode.sport > 0);
+    assert(f.mode.sportPct > 0, 'Sport costs fuel at 100');
+});
+test('the test measures in Sport: own gear per mode, Sport cell at 100', () => {
+    const plan = new P.TestPlan({ active: true, winS: 10 });
+    const hold = (v, gear, mode, secs) => { for (let i = 0; i < secs; i++) plan.feed({ t: i * 1000, dt: 1, v, acc: 0, lph: 4, gear, mode, coolant: 90, engineOn: true }); };
+    assert(!plan.usable().some((c) => c.id === 'm100sport'), 'no Sport cell before Sport came');
+    hold(70, 7, 'comfort', 15);
+    assert.strictEqual(plan.autoGear[70], 7);
+    hold(70, 6, 'sport', 15);                       // Sport holds a lower gear: still the own gear there
+    assert.strictEqual(plan.autoGearSport[70], 6);
+    assert.strictEqual(plan.count('c70a'), 2);
+    assert.strictEqual(plan.count('c70l'), 0);
+    hold(70, 5, 'sport', 15);                       // one below the Sport gear
+    assert.strictEqual(plan.count('c70l'), 1);
+    hold(100, 7, 'sport', 15);
+    assert.strictEqual(plan.count('m100sport'), 1);
+    assert(plan.usable().some((c) => c.id === 'm100sport'));
+    const saved = JSON.parse(JSON.stringify(plan.toJSON()));
+    assert.strictEqual(new P.TestPlan(saved).autoGearSport[70], 6, 'Sport gears survive a restart');
+});
+test('a mode change ends the window', () => {
+    const plan = new P.TestPlan({ active: true, winS: 20 });
+    for (let i = 0; i < 30; i++) plan.feed({ t: i * 1000, dt: 1, v: 90, acc: 0, lph: 4, gear: 8, mode: i < 15 ? 'comfort' : 'sport', coolant: 90, engineOn: true });
+    assert.strictEqual(plan.count('c90a'), 0);
+    assert(plan.last && !plan.last.ok && /mode/.test(plan.last.why), JSON.stringify(plan.last));
 });
 test('a window is rejected when the speed wanders', () => {
     const plan = new P.TestPlan({ active: true, winS: 10 });
