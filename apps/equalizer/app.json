@@ -2,7 +2,7 @@
   "id": "equalizer",
   "title": "Equalizer",
   "description": "Parametric 15-band equalizer with peaking and shelving filters, CarPlay live EQ, BMW sound controls and saved presets.",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "vendor": "custom",
   "loggingId": "OA9E",
   "iconGlyph": "EQ",
@@ -39,18 +39,6 @@
       ],
       "_broadcasts": [
         "eqDataChanged"
-      ]
-    },
-    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
-      "_instances": "OapGenericMedia",
-      "_optional": "BMW-Testmusik auf dieser Firmware nicht verfügbar",
-      "currentItemTime": "r",
-      "_methods": [
-        "playFile",
-        "sendButtonEvent"
-      ],
-      "_broadcasts": [
-        "playbackErrorEvent"
       ]
     },
     "de.bmw.infotainment.vehicle.Vehicle2": {
@@ -93,16 +81,8 @@
           "Werte lesen"
         ],
         [
-          "BTN_MUSIC",
-          "Testmusik"
-        ],
-        [
           "BTN_DSP_ON",
           "DSP EIN"
-        ],
-        [
-          "BTN_MUSIC_EXPORT",
-          "WAV Export"
         ],
         [
           "BTN_BYPASS",
@@ -111,18 +91,6 @@
         [
           "BTN_SETTINGS",
           "Einstellungen"
-        ],
-        [
-          "BTN_BMW_ORIGINAL",
-          "BMW Original"
-        ],
-        [
-          "BTN_BMW_DSP",
-          "BMW DSP"
-        ],
-        [
-          "BTN_BMW_STOP",
-          "BMW Test stoppen"
         ],
         [
           "BTN_PROFILE_EDIT",

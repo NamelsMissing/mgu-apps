@@ -1,6 +1,6 @@
-# Equalizer DSP 0.4.2 für iDrive 7
+# Equalizer DSP 0.5.0 für iDrive 7
 
-Parametrischer Equalizer mit 15 frei einstellbaren Bändern (Glocke, Low-Shelf, High-Shelf). Er wirkt auf **CarPlay-Musik** (im Tab CarPlay einschalten), auf verbundene PCM-Apps wie Video Hub und auf den lokalen A/B-Test. Dazu gibt es die BMW-eigenen Klangregler (Bass, Höhen, Balance, Fader) mit automatischer Einrichtung.
+Parametrischer Equalizer mit 15 frei einstellbaren Bändern (Glocke, Low-Shelf, High-Shelf). Er wirkt auf **CarPlay-Musik** (im Tab CarPlay einschalten) und auf verbundene PCM-Apps wie Video Hub. Dazu gibt es die BMW-eigenen Klangregler (Bass, Höhen, Balance, Fader) mit automatischer Einrichtung.
 
 ## Installation
 
@@ -14,18 +14,6 @@ Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren un
 
 Das funktioniert wie bei Waze on Cluster: Ein kleiner Startschritt bindet den Filter bei jedem Start des Autos ein, **bevor** CarPlay startet. Er bleibt aktiv, bis du ihn ausschaltest, und CarPlay muss dafür nicht neu starten. Nur Ein- und Ausschalten startet CarPlay einmal neu. CarPlay-Programmdateien werden nicht verändert, Waze bleibt aktiv. Stürzt CarPlay mit Filter ab oder läuft es zweimal nach dem Start nicht stabil, schaltet sich der CarPlay-EQ selbst aus und zeigt den Grund an. **CarPlay-EQ ausschalten** stellt das Original sofort wieder her. Telefon, Siri und Navigation sind nicht betroffen. Technik: [DSP-Dienst](../../native/equalizer-dsp/README.md).
 
-## BMW-A/B-Test mit Night Drive
-
-1. Im Stand und bei niedriger Lautstärke im DSP-Tab **BMW Original** wählen. Die App benötigt ein aktuelles Stillstandssignal. Das Original läuft auch ohne DSP-Dienst. Die 32-sekündige, lokal synthetisierte Testmusik wird als 44,1-kHz-Stereo-WAV bereitgestellt.
-2. Für **BMW DSP** ein Band verändern, etwa 100 Hz um 6 dB anheben, und **DSP EIN** wählen. Die App rendert eine gefilterte Datei mit der gespeicherten DSP-Revision. Bypass, neutrale Profile, Revisionswechsel und Verbindungsfehler führen zu einer Meldung. In diesen Fällen startet die DSP-Version nicht.
-3. Die beiden Versionen nacheinander anhören. Über **BMW-Test stoppen** den aktuellen Versuch beenden. Das Verlassen des DSP-Tabs, das Ausblenden der App oder der Verlust der Stillstandsbestätigung beendet den Versuch ebenfalls. Der Test setzt keine Verstärkerlautstärke.
-
-Die App liest die IDs für `OAPGenericMedia` und `MediaSink_Front` aus dem AudioManager und reicht die temporäre Datei an `OapGenericMedia.playFile` weiter. Eine bereits belegte OAP-Quelle oder eine mehrdeutige Medienroute führt zum Abbruch. Beim Stoppen gibt die App nur die eindeutig von ihr angelegte Verbindung frei. Sie überlässt dem BMW-System zuerst die Wiederherstellung der vorherigen Route. Bei freier Senke versucht sie die zuvor eindeutig bekannte Medienverbindung wiederherzustellen. Eine neu gewählte Quelle hat Vorrang. Ob die vorherige Quelle auch mit ihrer alten Wiedergabeposition fortsetzt, hängt vom Fahrzeug ab.
-
-Eine fortschreitende BMW-Playerposition bestätigt die Wiedergabe im Player. Ob das Signal aus den Lautsprechern kommt, muss am G21 geprüft werden. Die öffentliche Vergleichsimplementierung führt WAV als unterstütztes Format. Die Zugriffsrechte der konkreten G21-Firmware für `playFile` und die temporäre Datei sind ebenfalls Teil der Abnahme. [Prüfbericht](../../docs/equalizer-audio-integration.md)
-
-**WAV exportieren** speichert `night-drive-original.wav` und `night-drive-dsp.wav` im privaten App-Datenordner. Beide Dateien sind jeweils etwa 5,65 MB groß. Sie können für einen Vergleich kopiert und auf einem geeigneten Player abgespielt werden. Die bisherige **Testmusik**-Taste verwendet weiterhin den experimentellen ALSA-Standardweg über `aplay` oder `ffmpeg`. Der neue BMW-Test benötigt beide Programme nicht.
-
 ## DSP und Profile
 
 | Parameter | Bereich |
@@ -37,7 +25,7 @@ Eine fortschreitende BMW-Playerposition bestätigt die Wiedergabe im Player. Ob 
 | Q | 0,3 bis 10 (Shelf 0,3 bis 2) |
 | Vorverstärkung | −24 bis 0 dB |
 
-Ein Band antippen (oder **Band wählen**), mit der Parametertaste zwischen Gain, Frequenz, Q, Typ und Vorverstärkung wechseln, mit **− / +** einstellen und mit **DSP übernehmen** speichern. Den Gain kann man auch direkt am Schieberegler ziehen. Unter den Reglern steht der Filtertyp; Low und High (Shelves) sind farbig. **DSP EIN** und **BYPASS EIN** übernehmen den Zustand sofort, einschließlich vorbereiteter Änderungen. Die Kurve zeigt den Verlauf inklusive Headroom. **Auto-Headroom** senkt den Pegel um die höchste Anhebung der Kurve, damit nichts übersteuert. Der Wert steht auf der Taste, z. B. „Auto −6.5 dB“.
+Ein Band antippen (oder **Band wählen**), mit der Parametertaste zwischen Gain, Frequenz, Q, Typ und Vorverstärkung wechseln, mit **− / +** einstellen und mit **DSP übernehmen** speichern. Den Gain kann man auch direkt am Schieberegler ziehen. **Band zurücksetzen** stellt Frequenz, Typ, Q und Gain des gewählten Bands auf den Startwert, **Alle Bänder 0 dB** setzt alle Gains auf null. Unter den Reglern steht der Filtertyp; Low und High (Shelves) sind farbig. **DSP EIN** und **BYPASS EIN** übernehmen den Zustand sofort, einschließlich vorbereiteter Änderungen. Die Kurve zeigt den Verlauf inklusive Headroom. **Auto-Headroom** senkt den Pegel um die höchste Anhebung der Kurve, damit nichts übersteuert. Der Wert steht auf der Taste, z. B. „Auto −6.5 dB“.
 
 Unter **Profile** gibt es drei Vorlagen und drei eigene Plätze. **Vorschau laden** bereitet die Änderung vor. **Übernehmen** schreibt sie in den Dienst. Gespeicherte DSP-Profile lassen sich über **Profil bearbeiten** umbenennen oder löschen.
 
@@ -57,6 +45,10 @@ Die Diagnose zeigt die vom AudioManager gemeldete BMW-Medienroute, den DSP-Zusta
 
 Video Hub **0.2.0** kann seine eigene Decoder-Ausgabe vor dem Übergang an ALSA durch den Dienst schicken. Bei Verlust des DSP-Sockets reicht sein Client die PCM-Daten unverändert weiter. Die lokale Prüfung misst diesen PCM-Pfad bis zum Test-Sink. Die ALSA-Ausgabe am G21 steht zur Abnahme aus. [DSP-Dienst](../../native/equalizer-dsp/README.md)
 
+## Entfernt in 0.5.0
+
+Testmusik, WAV-Export und der BMW-A/B-Test (BMW Original / BMW DSP / BMW-Test stoppen) waren Prüfwerkzeuge aus der Zeit, bevor der Equalizer auf CarPlay wirkte. Sie spielten eine eingebaute Musikdatei über den BMW-Player, einmal original und einmal gefiltert. Seit der CarPlay-EQ läuft, hört man den Unterschied direkt mit DSP EIN / BYPASS EIN an der eigenen Musik.
+
 ## Entwicklung
 
 ```sh
@@ -65,8 +57,6 @@ node tests/equalizer_dsp.test.js
 node tests/equalizer_carplay.test.js
 node tests/equalizer_client_math.test.js
 node tests/equalizer_snapshot.test.js
-node tests/equalizer_bmw_music.test.js
-node tests/equalizer_music_export.test.js
 node tests/equalizer_video_pipe.test.js
 python3 tests/equalizer_store.test.py
 python3 kit/tools/build.py equalizer && node kit/tools/test_equalizer_ui.js

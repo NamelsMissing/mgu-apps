@@ -9,7 +9,7 @@ for name in ('equalizer', 'mgu-equalizer-dsp'):
     assert name in entries, name
 app = json.loads((ROOT / 'apps/equalizer/app.json').read_text())
 tool = json.loads((ROOT / 'native/equalizer-dsp/component.json').read_text())
-assert app['version'] == entries['equalizer']['version'] == '0.4.2'
+assert app['version'] == entries['equalizer']['version'] == '0.5.0'
 assert tool['version'] == entries['mgu-equalizer-dsp']['version'] == '0.3.2'
 assert entries['equalizer']['requires']['mgu-equalizer-dsp'] == tool['version']
 assert entries['mgu_video_hub']['version'] == '0.3.0'
@@ -38,27 +38,22 @@ assert "dropinDir: '/etc/systemd/system/carplay.service.d'" in (ROOT / 'native/e
 server = (ROOT / 'native/equalizer-dsp/server.js').read_text()
 assert '/var/opt/mgu-equalizer-dsp/current/libmgu_cp_live.so' in server
 assert (ROOT / 'kit/runtime/dsp-client.js').is_file()
-assert (ROOT / 'apps/equalizer/test_music.js').is_file()
-assert (ROOT / 'apps/equalizer/music_export.js').is_file()
-assert any(b[0] == 'BTN_MUSIC_EXPORT' for b in app['screens'][0]['buttons'])
-assert any(b[0] == 'BTN_MUSIC' for b in app['screens'][0]['buttons'])
+# Test music, WAV export and the BMW A/B test were removed in 0.5.0.
+for gone in ('test_music.js', 'music_export.js', 'bmw_music.js'):
+    assert not (ROOT / 'apps/equalizer' / gone).exists(), gone
+assert not {'BTN_MUSIC', 'BTN_MUSIC_EXPORT', 'BTN_BMW_ORIGINAL', 'BTN_BMW_DSP', 'BTN_BMW_STOP'} & {b[0] for b in app['screens'][0]['buttons']}
 assert any(b[0] == 'BTN_DSP_ON' for b in app['screens'][0]['buttons'])
 assert any(b[0] == 'BTN_BYPASS' for b in app['screens'][0]['buttons'])
 diag = json.loads((ROOT / 'apps/mgu_audio_diagnostics/app.json').read_text())
 assert diag['version'] == entries['mgu_audio_diagnostics']['version'] == '0.1.3'
 assert entries['mgu_audio_diagnostics']['requires']['mgu-equalizer-dsp'] == '0.2.3'
-assert {'BTN_BMW_ORIGINAL', 'BTN_BMW_DSP', 'BTN_BMW_STOP'} <= {b[0] for b in app['screens'][0]['buttons']}
 sys.path.insert(0, str(ROOT / 'kit/tools'))
 from build import build_ui, manifest_for
 
 assert build_ui(app)[3]['MAIN']
 assert build_ui(diag)[3]['MAIN']
 proxies = manifest_for(app)['proxies']
-player = proxies['de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer']
-assert player['instances'] == 'OapGenericMedia'
-assert player['attributes'] == {'currentItemTime': 'r'}
-assert set(player['methods']) == {'playFile', 'sendButtonEvent'}
-assert player['broadcasts'] == ['playbackErrorEvent']
+assert 'de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer' not in proxies
 assert {'getListMainConnections', 'getListMainSources', 'connect', 'disconnect'} <= set(
     proxies['org.genivi.am.commandinterface.CommandControl']['methods'])
 print('PASS Store versions, DSP dependencies, socket group, shipped CarPlay filter up to date, generated source manifest and RHMI definitions')

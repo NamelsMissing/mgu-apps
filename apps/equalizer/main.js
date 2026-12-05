@@ -6,9 +6,7 @@ const { Audio } = require('./audio');
 const { Storage } = require('./storage');
 const { draw } = require('./view');
 const DSP = require('./kit/dsp-client');
-const { MusicPlayer } = require('./test_music');
-const { exportComparison } = require('./music_export');
-const { BmwMusic, sources, connections, connected } = require('./bmw_music');
+const { sources, connections, connected } = require('./route');
 const PROFILE_CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
 const TABS = ['DSP', 'BMW-Klang', 'Profile', 'Einrichten', 'Diagnose', 'CarPlay'];
@@ -27,8 +25,7 @@ mgu.run({
             snapshot: null, status: 'Audioverbindung wird aufgebaut …', busy: false, connected: false,
             store, audio, tabs: TABS, profiles: PROFILES, diagnostics: '', targets: [],
             dspOnline: false, dspStatus: null, dspConfig: DSP.defaults(), dspDraft: null, dspBaseRevision: null, dspParameter: 0,
-            bmwSource: 'Nicht verifiziert', dspError: '', carplayConfirm: null, detect: null, detectResult: null,
-            testMusic: { status: 'idle', detail: 'Night Drive · 32 s · Originalmusik', playing: false } };
+            bmwSource: 'Nicht verifiziert', dspError: '', carplayConfirm: null, detect: null, detectResult: null };
         const dspOpts = { runtime: ctx.dspRuntime || process.env.MGU_DSP_RUNTIME || DSP.RUNTIME };
         const dspRequest = ctx.dspRequest || DSP.request;
         let renderLoop, eventTimer = null, lastRefresh = 0, statusTimer, standstillAt = 0;
@@ -36,15 +33,6 @@ mgu.run({
         ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
             statusCarSpeed2(info) { standstillAt = info && info.speedVehicleCentreOfGravity === 0 ? Date.now() : 0; }
         }, null, { pollMs: 2000 }).catch(() => {});
-        const bmwPlayer = new BmwMusic(ctx.signals, {
-            exportOptions: { runtime: dspOpts.runtime, request: dspRequest, source: 'equalizer_bmw_test' },
-            canRun: () => !closing && s.page === 0 && ui.isVisible('MAIN') && Date.now() - standstillAt < 4500,
-            onState: (info) => {
-                s.bmwTest = info;
-                if (info.status === 'error') s.diagnostics = info.detail;
-                message(info.detail);
-            }
-        });
         const bindings = () => store.state.bindings;
         const controls = () => C.CONTROLS.filter((c) => c.group === (s.page === 1 ? 'tone' : 'eq'));
         const selected = () => s.page === 3 ? C.CONTROLS[s.selected.setup] : controls()[s.selected[s.page === 1 ? 'tone' : 'eq']];
@@ -61,12 +49,6 @@ mgu.run({
             return C.clamp(Math.round(next * 10) / 10, 0.3, type && type !== 'peak' ? 2 : 10);
         }
         // Only code paths through applyDsp can change DSP state; BMW tone learning stays separate.
-        const testPlayer = new MusicPlayer({ dspRuntime: dspOpts.runtime,
-            onState: (info) => {
-                s.testMusic = info;
-                if (info.status === 'error') s.diagnostics = info.detail;
-                message(info.detail);
-            } });
         async function run(fn) {
             if (s.busy) return;
             s.busy = true; renderLoop && renderLoop.kick();
@@ -116,11 +98,9 @@ mgu.run({
             });
             return routeReading;
         }
-        async function stopMusic() { testPlayer.stop(); await bmwPlayer.stop(); }
         async function shutdown() {
             closing = true; clearInterval(detectTimer);
             clearInterval(statusTimer);
-            await stopMusic();
         }
         function editDsp(fn) {
             if (s.busy) return;
@@ -184,7 +164,6 @@ mgu.run({
         async function apply() { return s.page === 0 || s.page === 2 && s.dspDraft ? applyDsp() : applyNative(); }
         function page(i) {
             const target = (i + TABS.length) % TABS.length;
-            if (s.page === 0 && target !== 0) stopMusic();
             if (s.page !== target) s.profileEdit = null;
             s.page = target;
             labels(); renderLoop && renderLoop.kick();
@@ -287,11 +266,6 @@ mgu.run({
             store.update((v) => { delete v.dspProfiles[slot]; });
             s.profileEdit = null; labels(); message('DSP-Profil gelöscht');
         }
-        function startBmw(filtered) {
-            if (s.busy || s.page !== 0) return;
-            testPlayer.stop();
-            bmwPlayer.start(filtered);
-        }
         // ---- BMW sound: automatic detection (Einrichten) ----
         let detectTimer = null;
         function stopDetect() { clearInterval(detectTimer); detectTimer = null; }
@@ -355,7 +329,7 @@ mgu.run({
             if (s.page === 5) return carplayToggle();
             if (s.page === 4) {
                 const file = store.export({ bindings: bindings(), learning: store.state.learning, snapshot: s.snapshot, errors: audio.errors,
-                    dsp: s.dspStatus, dspOnline: s.dspOnline, bmwRoute: s.bmwSource, bmwTest: s.bmwTest, testMusic: s.testMusic, lastMessage: s.diagnostics });
+                    dsp: s.dspStatus, dspOnline: s.dspOnline, bmwRoute: s.bmwSource, lastMessage: s.diagnostics });
                 message('Diagnose gespeichert: equalizer-diagnostics.json'); log.info('diagnostic export ' + file); return;
             }
             return apply();
@@ -395,26 +369,12 @@ mgu.run({
             toggleDsp() { return run(async () => setBypass(!s.dspConfig.enabled)); },
             dspOn() { return run(async () => setBypass(true)); },
             dspBypass() { return run(async () => setBypass(false)); },
-            testMusic() { if (!s.busy && s.page === 0 && !bmwPlayer.active) testPlayer.toggle(); },
-            bmwOriginal: () => startBmw(false), bmwDsp: () => startBmw(true), bmwStop: () => bmwPlayer.stop(),
             profileEdit: editProfile, profileCancel() { s.profileEdit = null; labels(); renderLoop.kick(); }, profileName: () => run(async () => saveName()),
             profileDelete: () => run(async () => deleteProfile()),
-            exportWave() {
-                return run(async () => {
-                    if (s.page !== 0) return;
-                    await stopMusic();
-                    message('WAV-Export wird vorbereitet ...');
-                    const result = await exportComparison(ctx.dataDir, {
-                        runtime: dspOpts.runtime, request: dspRequest,
-                        onProgress: (msg) => message(msg)
-                    });
-                    await readDsp();
-                    message('WAV Export fertig: ' + result.frames + ' PCM-Frames, 2 Dateien fuer USB.');
-                });
-            },
             headroom() { editDsp((v) => { v.autoHeadroom = !v.autoHeadroom; }); },
             profile(i) { if (!s.busy) s.selected.profile = i; },
             apply: () => run(apply), next, adjust,
+            flat() { editDsp((v) => { v.bands.forEach((b) => { b.gainDb = 0; }); }); },
             neutral() { if (s.page === 0) return editDsp((v) => { v.bands[Math.min(s.selected.eq, v.bands.length - 1)].gainDb = 0; }); const c = selected(); if (bindings()[c.id]) stage(c.id, bindings()[c.id].center); },
             resetBand() {
                 editDsp((v) => {
@@ -427,15 +387,10 @@ mgu.run({
             save: () => run(async () => saveProfile()), export: () => run(primary),
         };
         ui.onClick('BTN_NEXT', next);
-        ui.onClick('BTN_MUSIC', () => actions.testMusic());
-        ui.onClick('BTN_BMW_ORIGINAL', actions.bmwOriginal);
-        ui.onClick('BTN_BMW_DSP', actions.bmwDsp);
-        ui.onClick('BTN_BMW_STOP', actions.bmwStop);
         ui.onClick('BTN_PROFILE_EDIT', () => {
             if (s.page !== 2 || s.busy) return;
             if (s.profileEdit) actions.profileCancel(); else actions.profileEdit();
         });
-        ui.onClick('BTN_MUSIC_EXPORT', () => actions.exportWave());
         ui.onClick('BTN_DSP_ON', () => actions.dspOn());
         ui.onClick('BTN_BYPASS', () => actions.dspBypass());
         ui.onClick('BTN_PARAM', () => { if (s.page === 0 && !s.busy) actions.parameter(); });
@@ -473,8 +428,7 @@ mgu.run({
         ui.onVisible((name, visible) => {
             if (name !== 'MAIN') return;
             clearInterval(statusTimer);
-            if (!visible) stopMusic();
-            else {
+            if (visible) {
                 statusTimer = setInterval(() => {
                     if (s.busy || closing || (s.page !== 0 && s.page !== 4 && s.page !== 5)) return;
                     Promise.all([readDsp(), readRoute()]).then(() => renderLoop.kick());
@@ -484,7 +438,6 @@ mgu.run({
         });
         if (ctx.onShutdown) ctx.onShutdown(shutdown);
         for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => shutdown().then(() => process.exit(0)));
-        process.once('exit', () => testPlayer.stop());
         audio.onChange = () => {
             clearTimeout(eventTimer);
             eventTimer = setTimeout(() => { if (!s.busy && ui.isVisible('MAIN')) run(read); }, 450);

@@ -73,9 +73,7 @@ function draw(r, t, s, a) {
         button('plus', 1300, 258, 103, '+', () => a.adjust(1));
         button('center', 1416, 258, 116, '0 dB', a.neutral);
         button('apply', 1184, 322, 348, 'DSP übernehmen', a.apply, true);
-        const play = s.testMusic && s.testMusic.playing;
-        button('test-music', 1184, 382, 168, play ? 'Stop' : 'Testmusik', a.testMusic, play);
-        button('dsp-headroom', 1363, 382, 169, config.autoHeadroom ? 'Auto ' + db(effective) : 'Headroom aus', a.headroom);
+        button('dsp-headroom', 1184, 382, 348, config.autoHeadroom ? 'Headroom auto ' + db(effective) : 'Headroom aus', a.headroom);
         const streams = recentPcm(s);
         const cp = s.dspStatus && s.dspStatus.carplay, cpRate = cp && cp.filter && cp.filter.rate;
         const rate = (streams.length === 1 && streams[0].sampleRate) || cpRate || 48000;
@@ -89,10 +87,8 @@ function draw(r, t, s, a) {
             last = y;
         }
         text('EQ-Kurve · ' + rate / 1000 + ' kHz', 1157, 94, 17, DIM);
-        button('music-wav-export', 44, 445, 245, 'WAV exportieren', a.exportWave);
-        button('bmw-original', 305, 445, 239, 'BMW Original', a.bmwOriginal);
-        button('bmw-dsp', 560, 445, 239, 'BMW DSP', a.bmwDsp);
-        button('bmw-stop', 815, 445, 307, 'BMW-Test stoppen', a.bmwStop);
+        button('band-reset', 44, 445, 330, 'Band zurücksetzen', a.resetBand);
+        button('bands-flat', 390, 445, 330, 'Alle Bänder 0 dB', a.flat);
         text(fit(r, 'Band ' + (sel + 1) + ': ' + hz(chosen.frequencyHz) + ' · ' + TYPE_LONG[chosen.type || 'peak'] + ' · Q ' + chosen.q.toFixed(1) + ' · ' + db(chosen.gainDb), 374, 18), 1184, 476, 18, DIM);
     } else if (s.page === 1) {
         text('BASS, HÖHEN UND VERTEILUNG', 44, 90, 23, DIM, { spacing: 2 });

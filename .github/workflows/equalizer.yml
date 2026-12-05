@@ -36,9 +36,6 @@ jobs:
       - run: node tests/equalizer_snapshot.test.js
       - run: node tests/equalizer_carplay.test.js
       - run: node tests/equalizer_client_math.test.js
-      - run: node tests/equalizer_music.test.js
-      - run: node tests/equalizer_bmw_music.test.js
-      - run: node tests/equalizer_music_export.test.js
       - run: node kit/tools/test_equalizer.js
       - run: node tests/equalizer_video_pipe.test.js
       - run: python3 tests/equalizer_store.test.py
@@ -52,5 +49,3 @@ jobs:
       - run: node tests/equalizer_node8_smoke.js
       - run: node tests/equalizer_snapshot.test.js
       - run: node tests/equalizer_client_math.test.js
-      - run: node tests/equalizer_music.test.js
-      - run: node tests/equalizer_bmw_music.test.js
