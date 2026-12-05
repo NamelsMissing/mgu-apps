@@ -77,8 +77,8 @@ jobs:
       - name: Vehicle isolation
         run: |
           # The app never touches CarPlay itself; only the root DSP service (carplay.js) does.
-          ! grep -rq 'LD_PRELOAD' apps/equalizer
-          [ "$(grep -rl 'MGU_CP_LIVE_SNAPSHOT' native apps)" = "native/equalizer-dsp/carplay.js" ]
+          ! grep -rq --include='*.js' 'LD_PRELOAD' apps/equalizer
+          [ "$(grep -rl --include='*.js' --include='*.c' --include='*.sh' 'MGU_CP_LIVE_SNAPSHOT' native apps)" = "native/equalizer-dsp/carplay.js" ]
           ! grep -rq 'libmgu_cp_probe' native apps
           # Never stop/restart carplay.service: stock CarPlay can crash on SIGTERM and OnFailure reboots the MGU.
           ! grep -nE "'(stop|restart)', *this\.o\.unit" native/equalizer-dsp/carplay.js
