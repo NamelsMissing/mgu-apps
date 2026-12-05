@@ -37,6 +37,8 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_eq_dsp test_eq_dsp.c eq_dsp.c -lm
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_eq_snapshot test_eq_snapshot.c eq_snapshot.c eq_dsp.c -lm
           cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libmgu_cp_probe.so carplay_format_probe.c $MGU_LIBS
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -DMGU_BENCH_SO -o build/bench_eq_dsp.so bench_eq_dsp.c eq_dsp.c $MGU_LIBS
+          cc -std=c11 -O2 -Wall -Wextra -Werror -o build/bench_eq_dsp bench_eq_dsp.c eq_dsp.c -lm
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_probe test_carplay_format_probe.c \
             -Lbuild -lfakealsa_live -lmgu_cp_probe -Wl,-rpath,'$ORIGIN'
       - name: MGU glibc 2.27 ABI (dlsym in libdl, pthread_* in libpthread, no version > 2.27)
@@ -44,6 +46,8 @@ jobs:
           cd experiments/carplay_alsa
           python3 mgu_abi/check_mgu_abi.py build/libmgu_cp_probe.so
           python3 mgu_abi/check_mgu_abi.py build/libmgu_cp_live.so
+          python3 mgu_abi/check_mgu_abi.py build/bench_eq_dsp.so
+          MGU_BENCH_BLOCKS=200 LD_PRELOAD=./build/bench_eq_dsp.so /bin/true
       - name: Read-only format probe (pass-through)
         run: |
           cd experiments/carplay_alsa

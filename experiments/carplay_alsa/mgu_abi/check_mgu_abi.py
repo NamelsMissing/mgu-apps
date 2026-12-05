@@ -38,6 +38,9 @@ def main(path):
     for f, vs in needs.items():
         errors += ['%s needs %s' % (f, v) for v in vs if v.startswith('GLIBC_') and ver(v) > (2, 27)]
     for line in run('readelf', '--dyn-syms', '-W', path).splitlines():
+        cols = line.split()
+        if len(cols) >= 8 and cols[6] == 'UND' and '@' not in cols[7] and cols[4] != 'WEAK':
+            errors.append('%s has no symbol version (link it against mgu_abi stubs)' % cols[7])
         m = re.search(r'\sUND\s+([A-Za-z0-9_]+)@(\S+) \((\d+)\)', line)
         if not m:
             continue

@@ -80,6 +80,18 @@ Third attempt with the ABI-fixed probe: preflight clean, SIGKILL restart path, n
 - **Bug found:** all hw_params getters reported failure. alsa-lib exports them as old `ALSA_0.9` (returns the value) and new `ALSA_0.9.0rc4`; on glibc 2.27 a plain `dlsym(RTLD_NEXT, …)` returned the old ABI. The live filter had the same lookup and would therefore never have armed (fail-safe bypass). Fixed: getters are resolved with `dlvsym(…, "ALSA_0.9.0rc4")` in the probe (v2, also logs `getter_rc`), the live filter and `alsa_route_probe.c`; CI rejects unversioned lookups.
 - **Probe v2 (same day, `dlvsym` getters, `getter_rc=0`):** `CarPlayMain_CF_48_STEREO` negotiates `format=2` (S16_LE), 2 channels, 48000 Hz, `access=3` (RW_INTERLEAVED), period 1024, buffer 3072 frames. `CarPlayAlternate_CF_24_MONO`: S16_LE, 1 channel, 24000 Hz, RW_INTERLEAVED, period 256, buffer 1024. This matches exactly what the live filter arms on (48 kHz S16LE stereo RW); the getter fix is confirmed in the car. Log: `/var/opt/mgu-cp-probe/probe-v2-20261205.log`.
 
+### CPU cost on the MGU 2026-12-05
+
+`bench_eq_dsp.c` (built as a preload object, run inside `/bin/true`, CarPlay untouched) on the Intel Atom A3960 at load ~9 on 4 cores, two runs of 3000 blocks of 1024 frames S16LE stereo 48 kHz (one music `writei`, 21.33 ms of audio):
+
+| Case | avg | p50 | p99 | max | avg / max share of a 21.33 ms period |
+|---|---|---|---|---|---|
+| Bypass bank | 0.20–0.23 ms | 0.17 ms | 0.6–1.1 ms | 2.6–4.4 ms | 1.0 % / 12–21 % |
+| 7 bands active | 0.40 ms | 0.35 ms | 1.1–1.2 ms | 2.8–3.1 ms | 1.9 % / 13–14 % |
+| Reconfigure + first crossfade block | 1.07–1.08 ms | 0.98 ms | 2.7–3.3 ms | 3.4 ms | 5.0 % / 16 % |
+
+About 8–9× slower than the development PC. The averages leave a wide margin; the maxima are most likely preemption on the busy head unit (the benchmark runs at normal priority, CarPlay's audio thread uses `libschedconfig`/RT limits), and even 3.4 ms is small against the 64 ms (3072-frame) ALSA buffer CarPlay negotiates. The bypass path is not free (~0.2 ms): it still converts and clamps every sample; a pure pass-through when disarmed costs nothing because the interposer then calls the real `writei` directly.
+
 ### Field note 2026-12-01, second attempt: glibc symbol binding
 
 The SIGKILL + `systemctl start` path worked (no `OnFailure`), but the new carplay process died at startup: `relocation error: libmgu_cp_probe.so: symbol dlsym version GLIBC_2.2.5 not defined in file libc.so.6 with link time reference`. The `.symver` pins fixed the version but not the file: linked on glibc 2.39, `dlsym`/`pthread_*` are recorded against `libc.so.6`, while glibc 2.27 has them in `libdl.so.2`/`libpthread.so.0`. The unit failed with `exit-code`, `mediaddpserver` was killed, and the MGU restarted again. Waze on Cluster's recovery counted two patched crashes and turned its in-memory CarPlay patch off (its *Patch* button applies it again). Fixed with the `mgu_abi/` link stubs and checker; the live filter had the same problem plus `fstat@GLIBC_2.33` and `pow@GLIBC_2.29` and is fixed too.
