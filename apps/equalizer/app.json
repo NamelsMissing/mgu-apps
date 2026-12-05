@@ -1,8 +1,8 @@
 {
   "id": "equalizer",
   "title": "Equalizer",
-  "description": "Experimental seven-band audio equalizer with adjustable filters and saved presets.",
-  "version": "0.3.0",
+  "description": "Parametric 15-band equalizer with peaking and shelving filters, CarPlay live EQ, BMW sound controls and saved presets.",
+  "version": "0.4.0",
   "vendor": "custom",
   "loggingId": "OA9E",
   "iconGlyph": "EQ",

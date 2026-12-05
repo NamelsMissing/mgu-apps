@@ -9,7 +9,7 @@ function validate(s) {
     if (!s.dspProfiles) s.dspProfiles = {};
     Object.keys(s.dspProfiles).forEach((slot) => {
         const p = s.dspProfiles[slot];
-        if (!/^[123]$/.test(slot) || !p || !p.config || !Array.isArray(p.config.bands) || p.config.bands.length !== 7) throw new Error('Ungültiges DSP-Profil.');
+        if (!/^[123]$/.test(slot) || !p || !p.config || !Array.isArray(p.config.bands) || p.config.bands.length < 1 || p.config.bands.length > 16) throw new Error('Ungültiges DSP-Profil.');
         if (p.name !== undefined && (typeof p.name !== 'string' || !/^[A-Za-z0-9 _-]{1,18}$/.test(p.name) || !p.name.trim()))
             throw new Error('Ungültiger DSP-Profilname.');
     });

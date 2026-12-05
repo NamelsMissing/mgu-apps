@@ -6,7 +6,7 @@ const cp = require('child_process');
 const Core = require('../native/equalizer-dsp/core');
 const { VideoBridge } = require('../apps/mgu_video_hub/video_bridge');
 async function main() {
-    const config = Core.defaults(); config.enabled = true; config.autoHeadroom = false; config.bands[3].gainDb = 6;
+    const config = Core.defaults(); config.enabled = true; config.autoHeadroom = false; config.bands[8].gainDb = 6; // 1 kHz
     class TestFilter extends Transform {
         constructor() { super(); this.processor = new Core.Processor(44100, 2, config); }
         _transform(b, enc, cb) { for (let i = 0; i < b.length; i += 4096) this.push(this.processor.process(b.slice(i, i + 4096))); cb(); }

@@ -38,7 +38,7 @@ static void signal100(void) {
 }
 static void write_snapshot(const char *path, int enabled, double gain0, uint32_t revision) {
     MguEqConfig c; mgu_eq_defaults(&c);
-    c.enabled = enabled; c.auto_headroom = 0; c.bands[0].gain_db = gain0;
+    c.enabled = enabled; c.auto_headroom = 0; c.bands[3].gain_db = gain0; /* 100 Hz */
     unsigned char buf[MGU_EQ_SNAPSHOT_SIZE];
     assert(mgu_eq_snapshot_encode(&c, revision, buf) == MGU_EQ_SNAP_OK);
     char tmp[600];

@@ -36,16 +36,27 @@ async function filtered(input, opts, chunks) {
 async function main() {
     await test('configuration validation rejects invalid numbers, bands and limits', () => {
         for (const value of [NaN, Infinity, -13, 13]) { const v = Core.defaults(); v.bands[0].gainDb = value; assert.throws(() => Core.validate(v)); }
-        for (const value of [0, -1, 7]) { const v = Core.defaults(); v.bands[0].q = value; assert.throws(() => Core.validate(v)); }
-        const v = Core.defaults(); v.bands.pop(); assert.throws(() => Core.validate(v));
+        for (const value of [0, -1, 0.29, 10.5]) { const v = Core.defaults(); v.bands[0].q = value; assert.throws(() => Core.validate(v)); }
+        assert.throws(() => Core.validate(Object.assign(Core.defaults(), { bands: [] })));
+        const many = Core.defaults(); many.bands = many.bands.concat(many.bands.slice(0, 2)); assert.throws(() => Core.validate(many));
+        const kind = Core.defaults(); kind.bands[1].type = 'bandpass'; assert.throws(() => Core.validate(kind));
+        const shelf = Core.defaults(); shelf.bands[0].type = 'lowshelf'; shelf.bands[0].q = 2.5; assert.throws(() => Core.validate(shelf));
+        shelf.bands[0].q = 0.7; assert.strictEqual(Core.validate(shelf).bands[0].type, 'lowshelf');
+        const peak = Core.defaults(); peak.bands[4].q = 10; Core.validate(peak); peak.bands[4].q = 10.5; assert.throws(() => Core.validate(peak));
+        const few = Core.defaults(); few.bands = few.bands.slice(0, 3); assert.strictEqual(Core.validate(few).bands.length, 3);
+        const untyped = Core.defaults(); delete untyped.bands[2].type; assert.strictEqual(Core.validate(untyped).bands[2].type, 'peak');
         assert.throws(() => new Core.Processor(22050, 2)); assert.throws(() => new Core.Processor(48000, 6));
     });
     await test('bypass is bit-exact, including full-scale stereo samples', () => {
         const input = Buffer.alloc(4096); for (let i = 0; i < input.length; i += 2) input.writeInt16LE(i % 8 ? 32767 : -32768, i);
         assert.deepStrictEqual(new Core.Processor(48000, 2).process(input), input);
     });
-    await test('all seven filters produce the requested +6 and -6 dB at their centre', () => {
-        for (const rate of [44100, 48000]) for (let band = 0; band < 7; band++) for (const gain of [-6, 6]) {
+    await test('default layout has 15 bands on the 2/3-octave grid from 25 Hz to 16 kHz', () => {
+        assert.deepStrictEqual(Core.defaults().bands.map((b) => b.frequencyHz), [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000]);
+        assert(Core.defaults().bands.every((b) => b.type === 'peak' && b.q === 1.4 && b.gainDb === 0));
+    });
+    await test('all fifteen filters produce the requested +6 and -6 dB at their centre', () => {
+        for (const rate of [44100, 48000]) for (let band = 0; band < 15; band++) for (const gain of [-6, 6]) {
             const v = Core.defaults(); v.enabled = true; v.autoHeadroom = false; v.bands[band].gainDb = gain;
             const input = sine(rate, v.bands[band].frequencyHz, 0.06, 0.7), output = processAudio(new Core.Processor(rate, 2, v), input);
             const db = 20 * Math.log10(rms(output, Math.round(rate * 0.3) * 4) / rms(input, Math.round(rate * 0.3) * 4));
@@ -60,8 +71,45 @@ async function main() {
             assert(Math.abs(20 * Math.log10(Core.magnitude(c, rate, hz)) - gain) < 1e-5);
         }
     });
+    await test('shelves reach their gain far from the corner and stay flat on the other side', () => {
+        for (const rate of [44100, 48000, 96000]) {
+            const low = { frequencyHz: 100, gainDb: 6, q: 0.707, type: 'lowshelf' }, high = { frequencyHz: 8000, gainDb: -6, q: 0.707, type: 'highshelf' };
+            const v = { bands: [low] }, w = { bands: [high] };
+            assert(Math.abs(Core.response(v, rate, 20) - 6) < 0.3); assert(Math.abs(Core.response(v, rate, 5000)) < 0.1);
+            assert(Math.abs(Core.response(w, rate, 19000) + 6) < 0.6); assert(Math.abs(Core.response(w, rate, 200)) < 0.1);
+            for (const q of [0.3, 0.707, 2]) for (const type of ['lowshelf', 'highshelf']) for (const hz of [20, 1000, 20000]) {
+                const c = Core.coefficients(rate, { frequencyHz: hz, gainDb: 12, q, type }), disc = c.a1 * c.a1 - 4 * c.a2;
+                const pole = disc < 0 ? Math.sqrt(c.a2) : Math.max(Math.abs((-c.a1 + Math.sqrt(disc)) / 2), Math.abs((-c.a1 - Math.sqrt(disc)) / 2));
+                assert(pole < 1, 'unstable shelf');
+            }
+        }
+        // Measured through the processor: 30 Hz sine with a +6 dB low shelf at 120 Hz.
+        const v = Core.defaults(); v.enabled = true; v.autoHeadroom = false; v.bands[0] = { frequencyHz: 120, gainDb: 6, q: 0.707, type: 'lowshelf' };
+        v.bands.sort((a, b) => a.frequencyHz - b.frequencyHz);
+        const input = sine(48000, 30, 0.05, 1), output = processAudio(new Core.Processor(48000, 2, v), input);
+        const db = 20 * Math.log10(rms(output, 48000 * 4 * 0.5) / rms(input, 48000 * 4 * 0.5));
+        assert(Math.abs(db - Core.response(v, 48000, 30)) < 0.05 && db > 5.5, db);
+    });
+    await test('auto headroom follows the actual curve, not the sum of the band gains', () => {
+        const one = Core.defaults(); one.bands[3].gainDb = 6.5;
+        assert.strictEqual(Core.headroom(one), -6.5);
+        const pair = Core.defaults(); pair.bands[2].gainDb = 6; pair.bands[3].gainDb = 6;
+        const h = Core.headroom(pair); assert(h < -6.5 && h > -11.9, h);
+        const cut = Core.defaults(); cut.bands[5].gainDb = -9; cut.preampDb = -2; assert.strictEqual(Core.headroom(cut), -2);
+        pair.autoHeadroom = false; assert.strictEqual(Core.headroom(pair), 0);
+    });
+    await test('seven-band settings from 0.2.x move onto the 15-band grid with the same sound', () => {
+        const old = { enabled: true, preampDb: -1, autoHeadroom: true, bands: Core.LEGACY_FREQUENCIES.map((frequencyHz) => ({ frequencyHz, gainDb: frequencyHz === 100 ? 6.5 : frequencyHz === 2000 ? -3 : 0, q: 1 })) };
+        const next = Core.migrate(old);
+        assert.strictEqual(next.bands.length, 15); assert.strictEqual(next.enabled, true); assert.strictEqual(next.preampDb, -1);
+        for (const b of old.bands) assert(next.bands.some((n) => n.frequencyHz === b.frequencyHz && n.gainDb === b.gainDb && n.q === b.q && n.type === 'peak'));
+        for (let i = 1; i < next.bands.length; i++) assert(next.bands[i].frequencyHz > next.bands[i - 1].frequencyHz);
+        for (const hz of [30, 100, 440, 2000, 9000]) assert(Math.abs(Core.response(next, 48000, hz) - Core.response(Core.validate(old), 48000, hz)) < 1e-9);
+        assert.strictEqual(Core.headroom(next), Core.headroom(Core.validate(old)));
+        assert.deepStrictEqual(Core.migrate(Core.defaults()), Core.defaults());
+    });
     await test('stereo channels and filter state never leak into each other', () => {
-        const v = Core.defaults(); v.enabled = true; v.autoHeadroom = false; v.bands[3].gainDb = 12;
+        const v = Core.defaults(); v.enabled = true; v.autoHeadroom = false; v.bands[8].gainDb = 12;
         const b = processAudio(new Core.Processor(48000, 2, v), sine(48000, 1000, 0.05, 0.2, false));
         assert.strictEqual(rms(b, 0, 1), 0);
     });
@@ -71,21 +119,21 @@ async function main() {
         assert.deepStrictEqual(processAudio(new Core.Processor(44100, 2, v), b, 4096), processAudio(new Core.Processor(44100, 2, v), b, 100));
     });
     await test('headroom is applied and overload saturation is counted', () => {
-        const v = Core.defaults(); v.enabled = true; v.bands[3].gainDb = 12;
+        const v = Core.defaults(); v.enabled = true; v.bands[8].gainDb = 12;
         const safe = new Core.Processor(48000, 2, v); processAudio(safe, sine(48000, 1000, 0.7, 0.3));
         assert.equal(Core.headroom(v), -12); assert.equal(safe.clipped, 0);
         v.autoHeadroom = false; const loud = new Core.Processor(48000, 2, v); processAudio(loud, sine(48000, 1000, 0.7, 0.3)); assert(loud.clipped > 0);
     });
     await test('live updates crossfade finite samples and preserve byte count', () => {
-        const p = new Core.Processor(48000, 2), v = Core.defaults(); v.enabled = true; v.bands[0].gainDb = 12;
+        const p = new Core.Processor(48000, 2), v = Core.defaults(); v.enabled = true; v.bands[3].gainDb = 12;
         const b = sine(48000, 100, 0.1, 0.1); processAudio(p, b); p.configure(v);
         assert.equal(processAudio(p, b).length, b.length); assert.equal(p.previous, null);
     });
     await test('rapid filter edits preserve the current crossfade and apply only the latest queued settings', () => {
         const rate = 48000;
         const start = Core.defaults();
-        const changed = Core.defaults(); changed.enabled = true; changed.bands[0].gainDb = 12;
-        const discarded = Core.defaults(); discarded.enabled = true; discarded.bands[0].gainDb = -12;
+        const changed = Core.defaults(); changed.enabled = true; changed.bands[3].gainDb = 12;
+        const discarded = Core.defaults(); discarded.enabled = true; discarded.bands[3].gainDb = -12;
         const input = sine(rate, 100, 0.1, 0.02, false);
         const processor = new Core.Processor(rate, 2, start);
         const reference = new Core.Processor(rate, 2, start);
@@ -100,7 +148,7 @@ async function main() {
         assert.deepStrictEqual(processor.process(input), input);
     });
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-dsp-')), runtime = path.join(root, 'run'), stateFile = path.join(root, 'settings.json');
-    const service = new Service({ runtime, stateFile });
+    const service = new Service({ runtime, stateFile, carplay: false });
     try {
         try { await service.start(); }
         catch (e) {
@@ -110,11 +158,11 @@ async function main() {
         }
         await test('real Unix control socket supports revisions and persistent configuration', async () => {
             let s = await Client.request({ op: 'status' }, { runtime }); assert.equal(s.config.enabled, false);
-            const v = Core.defaults(); v.enabled = true; v.autoHeadroom = false; v.bands[3].gainDb = 6;
+            const v = Core.defaults(); v.enabled = true; v.autoHeadroom = false; v.bands[8].gainDb = 6;
             s = await Client.request({ op: 'set', config: v, expectedRevision: s.revision }, { runtime });
             assert.equal(s.revision, 1); assert.equal(s.saved, true);
             await assert.rejects(Client.request({ op: 'set', config: v, expectedRevision: 0 }, { runtime }), /changed/);
-            assert.equal(new Service({ runtime, stateFile }).config.bands[3].gainDb, 6);
+            assert.equal(new Service({ runtime, stateFile, carplay: false }).config.bands[8].gainDb, 6);
         });
         await test('PCM client routes actual samples through the daemon with arbitrary chunking', async () => {
             const input = sine(48000, 1000, 0.05, 0.8);
@@ -139,8 +187,8 @@ async function main() {
         });
         await test('corrupt persisted state restores the previous valid configuration', () => {
             const v = Core.defaults(); service.set(v, service.revision);
-            fs.writeFileSync(stateFile, 'broken'); const recovered = new Service({ runtime, stateFile });
-            assert.equal(recovered.config.bands[3].gainDb, 6); assert(recovered.configError);
+            fs.writeFileSync(stateFile, 'broken'); const recovered = new Service({ runtime, stateFile, carplay: false });
+            assert.equal(recovered.config.bands[8].gainDb, 6); assert(recovered.configError);
         });
         await test('format changes across connections preserve each negotiated rate and reject unsupported formats', async () => {
             const cfg = Core.defaults();

@@ -46,7 +46,7 @@ async function main(){
         await assert.rejects(Wave.exportComparison(root,{runtime}),/DSP EIN/);
         let status=await Client.request({op:'status'},{runtime});
         const config=Core.defaults();
-        config.enabled=true;config.bands[0].gainDb=6;
+        config.enabled=true;config.bands[3].gainDb=6; // 100 Hz
         status=await Client.request({op:'set',config,expectedRevision:status.revision},{runtime});
         const result=await Wave.exportComparison(root,{runtime});
         assert.equal(result.frames,TOTAL_FRAMES);

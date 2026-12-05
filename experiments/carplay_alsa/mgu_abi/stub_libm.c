@@ -7,6 +7,7 @@ double cos(double x) { (void)x; return 0; }
 double tan(double x) { (void)x; return 0; }
 void sincos(double x, double *s, double *c) { (void)x; *s = 0; *c = 0; }
 long lround(double x) { (void)x; return 0; }
+double round(double x) { (void)x; return 0; }
 double sqrt(double x) { (void)x; return 0; }
 double exp(double x) { (void)x; return 0; }
 double log(double x) { (void)x; return 0; }

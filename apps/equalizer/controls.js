@@ -63,6 +63,59 @@ function learn(control, snapshots, bindings) {
     if (!validBinding(b)) throw new Error('Reglerbereich nicht plausibel.');
     return b;
 }
+// Automatic detection (replaces 4 captures per control): while the user moves
+// Bass, Höhen, Balance and Fader one after another fully down and up in the BMW
+// sound menu, the app polls every readable audio value. Values that change
+// together are one control (the first of sink/system/car is used); the
+// remaining controls are assigned in the order they were first moved. The range
+// is the measured minimum/maximum, the centre its midpoint. Nothing is written.
+const DETECT_ORDER = ['bass', 'treble', 'balance', 'fader'];
+const KIND_ORDER = { sink: 0, system: 1, car: 2 };
+function recorder(points) {
+    const rec = { baseline: {}, last: {}, seen: {}, tick: 0, observed: 0, startedAt: Date.now() };
+    for (const p of points || []) if (validPoint(p)) { const id = pointId(p); rec.baseline[id] = p; rec.last[id] = p.value; }
+    return rec;
+}
+function observe(rec, points) {
+    rec.tick++; rec.observed = 0;
+    for (const p of points || []) {
+        const id = pointId(p);
+        if (!validPoint(p) || !(id in rec.baseline)) continue;
+        rec.observed++;
+        const before = rec.last[id]; rec.last[id] = p.value;
+        if (p.value === before) continue;
+        const s = rec.seen[id] || (rec.seen[id] = { min: rec.baseline[id].value, max: rec.baseline[id].value, ticks: [] });
+        s.min = Math.min(s.min, p.value); s.max = Math.max(s.max, p.value); s.ticks.push(rec.tick);
+    }
+    return rec;
+}
+function changedControls(rec) {
+    const groups = {};
+    Object.keys(rec.seen).forEach((id) => {
+        const s = rec.seen[id];
+        if (s.max - s.min < 2) return;
+        const sig = s.ticks.join(',');
+        (groups[sig] = groups[sig] || []).push(id);
+    });
+    return Object.keys(groups).map((sig) => {
+        const ids = groups[sig].sort((a, b) => KIND_ORDER[rec.baseline[a].kind] - KIND_ORDER[rec.baseline[b].kind] || (a < b ? -1 : 1));
+        return { id: ids[0], coupled: ids.slice(1), first: rec.seen[ids[0]].ticks[0] };
+    }).sort((a, b) => a.first - b.first);
+}
+function detect(rec) {
+    const found = changedControls(rec);
+    if (!found.length) throw new Error('Keine Änderung erkannt. Im BMW-Klangmenü jeden Regler ganz nach links und ganz nach rechts bewegen.');
+    if (found.length > DETECT_ORDER.length) throw new Error(found.length + ' Werte haben sich unabhängig verändert. Nur Bass, Höhen, Balance und Fader bewegen, Lautstärke nicht ändern.');
+    if (found.some((f, i) => i && f.first === found[i - 1].first)) throw new Error('Zwei Regler wurden gleichzeitig verändert. Erkennung wiederholen und die Regler nacheinander bewegen.');
+    return found.map((f, i) => {
+        const p = rec.baseline[f.id], s = rec.seen[f.id], center = Math.round((s.min + s.max) / 2);
+        const b = { kind: p.kind, entity: p.entity, key: p.key, id: f.id, control: DETECT_ORDER[i], center, low: s.min, high: s.max,
+            direction: 1, learned: true, detected: true, at: new Date().toISOString() };
+        if (p.name) b.name = p.name;
+        if (!validBinding(b)) throw new Error('Messbereich für ' + DETECT_ORDER[i] + ' nicht plausibel (' + s.min + ' … ' + s.max + ').');
+        return b;
+    });
+}
 function normalized(b, raw) {
     if (!validBinding(b) || !rawValue(raw) || raw < b.low || raw > b.high) return null;
     const d = raw - b.center;
@@ -90,4 +143,4 @@ function preset(name, bindings) {
     });
     return out;
 }
-module.exports = { CONTROLS, clamp, rawValue, validPoint, pointId, index, validBinding, learn, normalized, rawFromNormalized, percent, preset };
+module.exports = { CONTROLS, DETECT_ORDER, clamp, rawValue, validPoint, pointId, index, validBinding, learn, recorder, observe, changedControls, detect, normalized, rawFromNormalized, percent, preset };

@@ -4,7 +4,8 @@ const path = require('path');
 const net = require('net');
 const Core = require('./core');
 const Snapshot = require('./snapshot');
-const VERSION = '0.2.3';
+const { CarPlay } = require('./carplay');
+const VERSION = '0.3.0';
 function mkdir(dir) { if (!fs.existsSync(dir)) fs.mkdirSync(dir, 0o770); }
 class Service {
     constructor(opts) {
@@ -15,11 +16,15 @@ class Service {
         this.publicRuntime = opts.publicRuntime || '';
         this.snapshot = { file: path.join(this.runtime, Snapshot.FILE_NAME), layout: Snapshot.LAYOUT, revision: null, error: '',
             publicFile: this.publicRuntime ? path.join(this.publicRuntime, Snapshot.FILE_NAME) : '', publicError: '' };
+        this.carplay = opts.carplay === false ? null : new CarPlay(Object.assign({ dataDir: path.dirname(this.stateFile),
+            snapshot: this.snapshot.publicFile || path.join(this.runtime, Snapshot.FILE_NAME),
+            log: (m) => console.log(m) }, opts.carplay || {}));
         for (const f of [this.stateFile, this.stateFile + '.bak']) {
             try {
                 const s = JSON.parse(fs.readFileSync(f, 'utf8'));
                 if (s.schema !== 1 || !Number.isSafeInteger(s.revision) || s.revision < 0) throw new Error('Invalid stored DSP state');
-                this.config = Core.validate(s.config); this.revision = s.revision; this.saved = true; break;
+                // 0.2.x stored seven bands; they move onto the 15-band grid unchanged in sound.
+                this.config = Core.migrate(s.config); this.revision = s.revision; this.saved = true; break;
             } catch (e) { if (e.code !== 'ENOENT') this.configError = String(e.message || e); }
         }
     }
@@ -27,7 +32,10 @@ class Service {
         const streams = Array.from(this.streams).map((s) => Object.assign({ source: s.label, lastFrameAt: s.lastFrameAt, lastFilteredAt: s.lastFilteredAt }, s.processor.stats()));
         return { version: VERSION, revision: this.revision, config: Core.clone(this.config), saved: this.saved, configError: this.configError,
             streams, frames: this.closedFrames + streams.reduce((sum, s) => sum + s.frames, 0),
-            routing: 'explicit-pcm-clients', stockCarPlayRouted: false, stockRadioRouted: false,
+            routing: this.carplay && this.carplay.phase === 'active' ? 'pcm-clients+carplay' : 'explicit-pcm-clients',
+            stockCarPlayRouted: !!(this.carplay && this.carplay.phase === 'active'), stockRadioRouted: false,
+            maxBands: Core.MAX_BANDS, bandTypes: Core.TYPES.slice(),
+            carplay: this.carplay ? this.carplay.status() : null,
             effectivePreampDb: Core.headroom(this.config), formats: ['s16le'], sampleRates: [44100, 48000, 88200, 96000],
             nativeSnapshot: Object.assign({}, this.snapshot) };
     }
@@ -68,14 +76,23 @@ class Service {
             if (input.length > 16384) return socket.destroy();
             if (input.indexOf('\n') < 0) return;
             done = true;
+            const reply = (data) => socket.end(JSON.stringify({ ok: true, data }) + '\n');
+            const fail = (e) => socket.end(JSON.stringify({ ok: false, error: String(e && e.message || e) }) + '\n');
             try {
                 const q = JSON.parse(input.slice(0, input.indexOf('\n')));
-                let data;
-                if (q.op === 'status') data = this.status();
-                else if (q.op === 'set') data = this.set(q.config, q.expectedRevision);
-                else throw new Error('Unknown DSP operation');
-                socket.end(JSON.stringify({ ok: true, data }) + '\n');
-            } catch (e) { socket.end(JSON.stringify({ ok: false, error: String(e.message || e) }) + '\n'); }
+                if (q.op === 'status') reply(this.status());
+                else if (q.op === 'set') reply(this.set(q.config, q.expectedRevision));
+                else if (q.op === 'carplay') {
+                    if (!this.carplay) throw new Error('CarPlay-EQ ist in diesem Dienst nicht verfügbar');
+                    // Switching restarts CarPlay and takes up to ~20 s.
+                    socket.setTimeout(60000);
+                    const job = q.action === 'enable' ? this.carplay.setEnabled(true)
+                        : q.action === 'disable' ? this.carplay.setEnabled(false)
+                        : q.action === 'activate' ? this.carplay.activateNow()
+                        : q.action === 'status' ? Promise.resolve() : Promise.reject(new Error('Unknown CarPlay action'));
+                    job.then(() => reply(this.status()), fail);
+                } else throw new Error('Unknown DSP operation');
+            } catch (e) { fail(e); }
         });
     }
     pcm(socket) {
@@ -130,9 +147,11 @@ class Service {
         });
         await listen(this.controlServer, 'control.sock');
         try { await listen(this.pcmServer, 'pcm.sock'); } catch (e) { await this.stop(); throw e; }
+        if (this.carplay) this.carplay.boot().catch((e) => console.error('CarPlay EQ: ' + (e.message || e)));
         return this;
     }
     async stop() {
+        if (this.carplay) this.carplay.stop();
         for (const s of this.sockets) s.destroy();
         for (const server of [this.controlServer, this.pcmServer]) if (server && server.listening) await new Promise((resolve) => server.close(resolve));
     }
@@ -141,8 +160,9 @@ if (require.main === module) {
     process.umask(0o007);
     const s = new Service({ runtime: process.env.MGU_DSP_RUNTIME || '/run/mgu-equalizer-dsp',
         stateFile: process.env.MGU_DSP_STATE || '/var/opt/mgu-equalizer-dsp/data/settings.json',
-        publicRuntime: process.env.MGU_DSP_PUBLIC || '/run/mgu-equalizer-pub' });
-    s.start().then(() => console.log('MGU Equalizer DSP ' + VERSION + ': explicit PCM clients; stock CarPlay/radio not routed'), (e) => { console.error(e.message); process.exit(1); });
+        publicRuntime: process.env.MGU_DSP_PUBLIC || '/run/mgu-equalizer-pub',
+        carplay: { libPath: process.env.MGU_DSP_CARPLAY_LIB || '/var/opt/mgu-equalizer-dsp/current/libmgu_cp_live.so' } });
+    s.start().then(() => console.log('MGU Equalizer DSP ' + VERSION + ': PCM clients; CarPlay live EQ ' + (s.carplay.state.enabled ? 'on' : 'off')), (e) => { console.error(e.message); process.exit(1); });
     for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => s.stop().then(() => process.exit(0)));
 }
 module.exports = { Service };

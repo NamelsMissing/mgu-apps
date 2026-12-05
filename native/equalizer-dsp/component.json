@@ -1,20 +1,62 @@
 {
   "id": "mgu-equalizer-dsp",
   "kind": "tool",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "title": "Equalizer PCM DSP",
-  "description": "Seven parametric PCM filters for explicitly connected audio apps; stock CarPlay/radio routing not implemented",
-  "mguHmi": ["ID7"],
-  "files": [
-    {"path": "mgu-equalizer-dsp", "mode": "0755"},
-    {"path": "server.js", "mode": "0644"},
-    {"path": "core.js", "mode": "0644"},
-    {"path": "snapshot.js", "mode": "0644"},
-    {"path": "probe.js", "mode": "0644"},
-    {"path": "README.md", "mode": "0644"}
+  "description": "Parametric PCM equalizer (15 bands, peaking and shelving) for connected audio apps and, when switched on in the Equalizer app, for CarPlay music via a runtime-only CarPlay filter",
+  "mguHmi": [
+    "ID7"
   ],
-  "units": [{"name": "mgu-equalizer-dsp.service", "from": "mgu-equalizer-dsp.service"}],
-  "enable": [{"unit": "mgu-equalizer-dsp.service", "target": "multi-user.target"}],
-  "recmgr": ["mgu-equalizer-dsp"],
-  "restart": ["mgu-equalizer-dsp.service"]
+  "files": [
+    {
+      "path": "mgu-equalizer-dsp",
+      "mode": "0755"
+    },
+    {
+      "path": "server.js",
+      "mode": "0644"
+    },
+    {
+      "path": "core.js",
+      "mode": "0644"
+    },
+    {
+      "path": "snapshot.js",
+      "mode": "0644"
+    },
+    {
+      "path": "carplay.js",
+      "mode": "0644"
+    },
+    {
+      "path": "libmgu_cp_live.so",
+      "mode": "0755"
+    },
+    {
+      "path": "probe.js",
+      "mode": "0644"
+    },
+    {
+      "path": "README.md",
+      "mode": "0644"
+    }
+  ],
+  "units": [
+    {
+      "name": "mgu-equalizer-dsp.service",
+      "from": "mgu-equalizer-dsp.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "mgu-equalizer-dsp.service",
+      "target": "multi-user.target"
+    }
+  ],
+  "recmgr": [
+    "mgu-equalizer-dsp"
+  ],
+  "restart": [
+    "mgu-equalizer-dsp.service"
+  ]
 }

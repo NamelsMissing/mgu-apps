@@ -34,6 +34,8 @@ jobs:
           node-version: '22'
       - run: node tests/equalizer_dsp.test.js
       - run: node tests/equalizer_snapshot.test.js
+      - run: node tests/equalizer_carplay.test.js
+      - run: node tests/equalizer_client_math.test.js
       - run: node tests/equalizer_music.test.js
       - run: node tests/equalizer_bmw_music.test.js
       - run: node tests/equalizer_music_export.test.js
@@ -49,5 +51,6 @@ jobs:
           node-version: '8.16.2'
       - run: node tests/equalizer_node8_smoke.js
       - run: node tests/equalizer_snapshot.test.js
+      - run: node tests/equalizer_client_math.test.js
       - run: node tests/equalizer_music.test.js
       - run: node tests/equalizer_bmw_music.test.js

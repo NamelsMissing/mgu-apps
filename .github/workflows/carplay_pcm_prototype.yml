@@ -3,13 +3,13 @@ on:
   push:
     paths:
       - 'experiments/carplay_alsa/**'
-      - 'native/equalizer-dsp/snapshot.js'
+      - 'native/equalizer-dsp/**'
       - 'tests/equalizer_snapshot.test.js'
       - '.github/workflows/carplay_pcm_prototype.yml'
   pull_request:
     paths:
       - 'experiments/carplay_alsa/**'
-      - 'native/equalizer-dsp/snapshot.js'
+      - 'native/equalizer-dsp/**'
       - 'tests/equalizer_snapshot.test.js'
       - '.github/workflows/carplay_pcm_prototype.yml'
 permissions:
@@ -66,13 +66,22 @@ jobs:
         run: |
           cd experiments/carplay_alsa
           LD_PRELOAD=./build/libmgu_cp_live.so ./build/test_cp_bridge "$RUNNER_TEMP"
-      - name: Enforce default bypass and vehicle isolation
+      - name: Shipped filter (native/equalizer-dsp/libmgu_cp_live.so) is current, MGU-loadable and passes the fake-ALSA suites
         run: |
-          ! grep -q 'libmgu_cp_live.so' native/equalizer-dsp/component.json
-          ! grep -q 'libmgu_cp_live' native/equalizer-dsp/server.js
-          ! grep -q 'LD_PRELOAD' apps/equalizer/main.js
-          ! grep -rq 'MGU_CP_LIVE_SNAPSHOT' native apps
+          cd native/equalizer-dsp
+          (cd ../../experiments/carplay_alsa && sha256sum --check --strict ../../native/equalizer-dsp/libmgu_cp_live.sources)
+          python3 ../../experiments/carplay_alsa/mgu_abi/check_mgu_abi.py libmgu_cp_live.so
+          cd ../../experiments/carplay_alsa
+          LD_PRELOAD=../../native/equalizer-dsp/libmgu_cp_live.so ./build/test_cp_live
+          LD_PRELOAD=../../native/equalizer-dsp/libmgu_cp_live.so ./build/test_cp_bridge "$RUNNER_TEMP"
+      - name: Vehicle isolation
+        run: |
+          # The app never touches CarPlay itself; only the root DSP service (carplay.js) does.
+          ! grep -rq 'LD_PRELOAD' apps/equalizer
+          [ "$(grep -rl 'MGU_CP_LIVE_SNAPSHOT' native apps)" = "native/equalizer-dsp/carplay.js" ]
           ! grep -rq 'libmgu_cp_probe' native apps
+          # Never stop/restart carplay.service: stock CarPlay can crash on SIGTERM and OnFailure reboots the MGU.
+          ! grep -nE "'(stop|restart)', *this\.o\.unit" native/equalizer-dsp/carplay.js
           # hw_params getters must be resolved by version (ALSA_0.9.0rc4); plain dlsym hit the old ABI on the MGU
           ! grep -n 'dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_' experiments/carplay_alsa/*.c
   tsan:

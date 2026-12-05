@@ -126,10 +126,11 @@ static void clear_stream(void) {
     g_desired_dirty = g_have_desired; g_fading_out = 0;
 }
 static int config_equal(const MguEqConfig *a, const MguEqConfig *b) {
-    if (a->enabled != b->enabled || a->auto_headroom != b->auto_headroom || a->preamp_db != b->preamp_db) return 0;
-    for (int i = 0; i < MGU_EQ_BANDS; ++i)
+    if (a->enabled != b->enabled || a->auto_headroom != b->auto_headroom || a->preamp_db != b->preamp_db ||
+        a->band_count != b->band_count) return 0;
+    for (unsigned i = 0; i < a->band_count; ++i)
         if (a->bands[i].frequency_hz != b->bands[i].frequency_hz || a->bands[i].gain_db != b->bands[i].gain_db ||
-            a->bands[i].q != b->bands[i].q) return 0;
+            a->bands[i].q != b->bands[i].q || a->bands[i].type != b->bands[i].type) return 0;
     return 1;
 }
 /* Producer, g_bridge_lock held. Publishes only real state changes. */

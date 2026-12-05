@@ -51,7 +51,7 @@ static int run(const char *arg) {
     mgu_eq_defaults(&on);
     on.enabled = 1;
     on.auto_headroom = 1;
-    for (int b = 0; b < MGU_EQ_BANDS; b++) on.bands[b].gain_db = (b % 2) ? -4.5 : 6.0;
+    for (int b = 0; b < (int)on.band_count; b++) on.bands[b].gain_db = (b % 2) ? -4.5 : 6.0;
     off = on;
     off.enabled = 0;
     static MguEqDsp dsp;
@@ -64,12 +64,12 @@ static int run(const char *arg) {
     /* 2. All 7 bands active, steady state. */
     if (mgu_eq_init(&dsp, 48000, 2, &on)) return 3;
     for (int i = 0; i < blocks; i++) { const double a = now_us(); mgu_eq_process(&dsp, MGU_EQ_S16_LE, in, out, FRAMES); t[i] = now_us() - a; }
-    report("eq_7_bands", t, blocks);
+    report("eq_15_bands", t, blocks);
 
     /* 3. Reconfigure + first (crossfading) block, as on a slider change. */
     const int changes = blocks / 10 > 50 ? blocks / 10 : 50;
     for (int i = 0; i < changes; i++) {
-        on.bands[3].gain_db = (i % 2) ? 3.0 : -3.0;
+        on.bands[8].gain_db = (i % 2) ? 3.0 : -3.0;
         const double a = now_us();
         mgu_eq_configure(&dsp, &on);
         mgu_eq_process(&dsp, MGU_EQ_S16_LE, in, out, FRAMES);

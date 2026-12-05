@@ -29,7 +29,7 @@ int main(void){
     snd_pcm_t *other=0,*target=0;
     snd_pcm_hw_params_t okay={2,2,48000,3}, wrong={14,2,48000,3}, mmap_params={2,2,48000,0};
     MguEqConfig config;mgu_eq_defaults(&config);
-    config.enabled=1;config.auto_headroom=0;config.bands[0].gain_db=6;
+    config.enabled=1;config.auto_headroom=0;config.bands[3].gain_db=6;
     assert(snd_pcm_open(&other,"smartx:CarPlayAlternate_CF_24_MONO",0,0)==0);
     assert(snd_pcm_hw_params(other,&okay)==0);
     assert(mgu_cp_live_arm(&config)!=0);
@@ -58,7 +58,7 @@ int main(void){
     fake_alsa_partial(0);
     mgu_cp_live_snapshot(&s);
     assert(s.processed_frames==FRAMES+FRAMES/2&&s.partial_writes==1);
-    config.bands[0].gain_db=-6;
+    config.bands[3].gain_db=-6;
     assert(mgu_cp_live_reconfigure(&config)==0);
     assert(snd_pcm_writei(target,audio,FRAMES)==FRAMES);
     mgu_cp_live_disarm();
@@ -76,7 +76,7 @@ int main(void){
     assert(snd_pcm_hw_params(target,&mmap_params)==0);
     assert(mgu_cp_live_arm(&config)==0);
     /* MMAP is filtered only when ALSA negotiated matching access=0. */
-    config.bands[0].gain_db=6;
+    config.bands[3].gain_db=6;
     assert(mgu_cp_live_reconfigure(&config)==0);
     assert(snd_pcm_mmap_writei(target,audio,FRAMES)==FRAMES);
     assert(fake_alsa_rms()>baseline*1.45);

@@ -11,7 +11,12 @@ const { exportComparison } = require('./music_export');
 const { BmwMusic, sources, connections, connected } = require('./bmw_music');
 const PROFILE_CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-const TABS = ['DSP', 'BMW-Klang', 'Profile', 'Einrichten', 'Diagnose'];
+const TABS = ['DSP', 'BMW-Klang', 'Profile', 'Einrichten', 'Diagnose', 'CarPlay'];
+const PARAMS = ['Gain in dB', 'Frequenz in Hz', 'Q / Bandbreite', 'Filtertyp', 'Vorverstärkung in dB'];
+const PROFILE_GAINS = {
+    bass: [4, 4, 3.5, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0.5, 1, 1],
+    voice: [-3, -3, -2.5, -2, -1, 0, 0.5, 1, 2, 3, 3, 2, 1, 0, 0],
+};
 const PROFILES = [ ['neutral', 'Neutral'], ['bass', 'Bass'], ['voice', 'Stimme'], ['1', 'Eigenes Profil 1'], ['2', 'Eigenes Profil 2'], ['3', 'Eigenes Profil 3'] ];
 const signature = (b) => JSON.stringify([b.id, b.low, b.center, b.high, b.direction]);
 
@@ -22,7 +27,7 @@ mgu.run({
             snapshot: null, status: 'Audioverbindung wird aufgebaut …', busy: false, connected: false,
             store, audio, tabs: TABS, profiles: PROFILES, diagnostics: '', targets: [],
             dspOnline: false, dspStatus: null, dspConfig: DSP.defaults(), dspDraft: null, dspBaseRevision: null, dspParameter: 0,
-            bmwSource: 'Nicht verifiziert', dspError: '',
+            bmwSource: 'Nicht verifiziert', dspError: '', carplayConfirm: null, detect: null, detectResult: null,
             testMusic: { status: 'idle', detail: 'Night Drive · 32 s · Originalmusik', playing: false } };
         const dspOpts = { runtime: ctx.dspRuntime || process.env.MGU_DSP_RUNTIME || DSP.RUNTIME };
         const dspRequest = ctx.dspRequest || DSP.request;
@@ -43,7 +48,18 @@ mgu.run({
         const bindings = () => store.state.bindings;
         const controls = () => C.CONTROLS.filter((c) => c.group === (s.page === 1 ? 'tone' : 'eq'));
         const selected = () => s.page === 3 ? C.CONTROLS[s.selected.setup] : controls()[s.selected[s.page === 1 ? 'tone' : 'eq']];
-        function message(text) { s.status = text; if (renderLoop) renderLoop.kick(); }
+        function message(text) { s.status = text; if (ctx.onStatusText) ctx.onStatusText(text); if (renderLoop) renderLoop.kick(); }
+        function stepFrequency(hz, d) {
+            let i = 0;
+            DSP.FREQ_STEPS.forEach((f, k) => { if (Math.abs(Math.log(f / hz)) < Math.abs(Math.log(DSP.FREQ_STEPS[i] / hz))) i = k; });
+            if (d > 0 && DSP.FREQ_STEPS[i] < hz) i--;
+            if (d < 0 && DSP.FREQ_STEPS[i] > hz) i++;
+            return DSP.FREQ_STEPS[C.clamp(i + d, 0, DSP.FREQ_STEPS.length - 1)];
+        }
+        function stepQ(q, d, type) {
+            const next = d > 0 ? q + (q < 2 ? 0.1 : 0.5) : q - (q <= 2 ? 0.1 : 0.5);
+            return C.clamp(Math.round(next * 10) / 10, 0.3, type && type !== 'peak' ? 2 : 10);
+        }
         // Only code paths through applyDsp can change DSP state; BMW tone learning stays separate.
         const testPlayer = new MusicPlayer({ dspRuntime: dspOpts.runtime,
             onState: (info) => {
@@ -73,7 +89,7 @@ mgu.run({
             statusReading = Promise.resolve().then(async () => {
                 try {
                     s.dspStatus = await dspRequest({ op: 'status' }, dspOpts);
-                    s.dspConfig = s.dspStatus.config; s.dspOnline = true; s.dspError = '';
+                    s.dspConfig = DSP.migrate(s.dspStatus.config); s.dspOnline = true; s.dspError = '';
                 } catch (e) { s.dspOnline = false; s.dspError = String(e.message || e); }
                 finally { statusReading = null; }
             });
@@ -102,7 +118,7 @@ mgu.run({
         }
         async function stopMusic() { testPlayer.stop(); await bmwPlayer.stop(); }
         async function shutdown() {
-            closing = true;
+            closing = true; clearInterval(detectTimer);
             clearInterval(statusTimer);
             await stopMusic();
         }
@@ -120,11 +136,13 @@ mgu.run({
             if (statusReading) await statusReading;
             const expected = s.dspBaseRevision;
             const result = await dspRequest({ op: 'set', config: s.dspDraft, expectedRevision: expected }, dspOpts);
-            s.dspConfig = result.config; s.dspStatus = result; s.dspDraft = null; s.dspBaseRevision = null;
+            s.dspConfig = DSP.migrate(result.config); s.dspStatus = result; s.dspDraft = null; s.dspBaseRevision = null;
             await readDsp();
-            if (!s.dspOnline || s.dspStatus.revision !== result.revision || JSON.stringify(s.dspConfig) !== JSON.stringify(result.config)) throw new Error('DSP-Rücklesen nicht bestätigt. Diagnose prüfen.');
+            if (!s.dspOnline || s.dspStatus.revision !== result.revision || JSON.stringify(s.dspConfig) !== JSON.stringify(DSP.migrate(result.config))) throw new Error('DSP-Rücklesen nicht bestätigt. Diagnose prüfen.');
             const live = (s.dspStatus.streams || []).some((x) => x.lastFilteredAt && Date.now() - x.lastFilteredAt < 3000);
-            message(s.dspConfig.enabled ? live ? 'DSP eingeschaltet · PCM-Filterung aktiv' : 'DSP eingeschaltet · keine PCM-Quelle verbunden' : 'Bypass eingeschaltet · PCM-Daten unverändert');
+            const carplay = s.dspStatus.carplay && s.dspStatus.carplay.phase === 'active';
+            message(s.dspConfig.enabled ? live || carplay ? 'DSP eingeschaltet · Filter aktiv' + (carplay ? ' für CarPlay' : '') : 'DSP eingeschaltet · keine PCM-Quelle verbunden'
+                : 'Bypass eingeschaltet · Ton unverändert');
         }
         async function setBypass(enabled) {
             if (!s.dspOnline || !s.dspStatus) throw new Error('DSP-Dienst nicht verbunden. In Diagnose prüfen.');
@@ -175,8 +193,9 @@ mgu.run({
             if (s.busy) return;
             if (s.profileEdit) return profileCursor();
             if (s.page === 3 && store.state.learning) return message('Aktuelle Messreihe abschließen oder abbrechen.');
-            const key = s.page === 0 ? 'eq' : s.page === 1 ? 'tone' : s.page === 2 ? 'profile' : 'setup';
-            const size = s.page === 0 ? 7 : s.page === 1 ? 4 : s.page === 2 ? 6 : 11;
+            if (s.page >= 3) return;
+            const key = s.page === 0 ? 'eq' : s.page === 1 ? 'tone' : 'profile';
+            const size = s.page === 0 ? (s.dspDraft || s.dspConfig).bands.length : s.page === 1 ? 4 : 6;
             s.selected[key] = (s.selected[key] + 1) % size;
             renderLoop && renderLoop.kick();
         }
@@ -184,11 +203,14 @@ mgu.run({
             if (s.profileEdit) return profileChar(d);
             if (s.page === 0) {
                 return editDsp((v) => {
-                    const b = v.bands[s.selected.eq];
+                    const b = v.bands[Math.min(s.selected.eq, v.bands.length - 1)];
                     if (s.dspParameter === 0) b.gainDb = C.clamp(Math.round((b.gainDb + d * 0.5) * 2) / 2, -12, 12);
-                    else if (s.dspParameter === 1) b.frequencyHz = C.clamp(b.frequencyHz + d * (b.frequencyHz >= 1000 ? 100 : b.frequencyHz >= 100 ? 10 : 1), 20, 20000);
-                    else if (s.dspParameter === 2) b.q = C.clamp(Math.round((b.q + d * 0.1) * 10) / 10, 0.3, 6);
-                    else v.preampDb = C.clamp(v.preampDb + d * 0.5, -24, 0);
+                    else if (s.dspParameter === 1) b.frequencyHz = stepFrequency(b.frequencyHz, d);
+                    else if (s.dspParameter === 2) b.q = stepQ(b.q, d, b.type);
+                    else if (s.dspParameter === 3) {
+                        b.type = DSP.TYPES[(DSP.TYPES.indexOf(b.type || 'peak') + d + DSP.TYPES.length) % DSP.TYPES.length];
+                        if (b.type !== 'peak' && b.q > 2) b.q = 0.7;
+                    } else v.preampDb = C.clamp(v.preampDb + d * 0.5, -24, 0);
                 });
             }
             const c = selected(), b = bindings()[c.id];
@@ -203,9 +225,10 @@ mgu.run({
                 const config = savedDsp ? JSON.parse(JSON.stringify(savedDsp.config)) : DSP.defaults();
                 if (!savedDsp) {
                     config.enabled = true;
-                    const gains = id === 'bass' ? [4, 3, 1, 0, 0, 1, 1] : id === 'voice' ? [-3, -2, 1, 3, 3, 1, 0] : [0, 0, 0, 0, 0, 0, 0];
-                    config.bands.forEach((b, i) => { b.gainDb = gains[i]; });
+                    const gains = PROFILE_GAINS[id] || [];
+                    config.bands.forEach((b, i) => { b.gainDb = gains[i] || 0; });
                 }
+                if (savedDsp) Object.assign(config, DSP.migrate(config));
                 s.draft = {}; s.base = {}; s.dspBaseRevision = s.dspStatus && s.dspStatus.revision;
                 s.dspDraft = config;
                 return message((savedDsp && savedDsp.name || PROFILES[s.selected.profile][1]) + ' als DSP-Entwurf geladen · Mit Übernehmen aktivieren');
@@ -269,35 +292,67 @@ mgu.run({
             testPlayer.stop();
             bmwPlayer.start(filtered);
         }
-        function startLearning() {
+        // ---- BMW sound: automatic detection (Einrichten) ----
+        let detectTimer = null;
+        function stopDetect() { clearInterval(detectTimer); detectTimer = null; }
+        async function detectStart() {
             if (Object.keys(s.draft).length) throw new Error('Offene BMW-Klangänderungen zuerst übernehmen oder verwerfen.');
-            store.update((v) => { v.learning = { control: selected().id, shots: [] }; });
-            message('BMW-Klangregler auf Mitte stellen, dann Messung erfassen.'); labels();
-        }
-        async function capture() {
-            if (!store.state.learning) return startLearning();
-            message('Klangwerte werden gemessen …');
-            const shot = await read(), l = store.state.learning;
-            if (!shot.points.length) throw new Error('Keine Klangwerte empfangen. In Diagnose erneut verbinden.');
-            const shots = l.shots.concat([shot.points]);
-            if (shots.length === 4) {
-                const b = C.learn(l.control, shots, bindings());
-                store.update((v) => { v.bindings[l.control] = b; v.learning = null; });
-                await read(); message('Regler eingerichtet · Änderungen sind jetzt möglich');
-            } else {
-                store.update((v) => { v.learning.shots = shots; });
-                message(shots.length === 1 ? 'Jetzt im BMW-Menü ganz nach links / auf Minimum stellen.'
-                    : shots.length === 2 ? 'Jetzt ganz nach rechts / auf Maximum stellen.' : 'Jetzt wieder auf die ursprüngliche Mitte stellen.');
-            }
+            const shot = await audio.snapshot();
+            if (!shot.points.length) throw new Error('Keine BMW-Klangwerte lesbar. Unter Diagnose „Neu verbinden“ versuchen.');
+            s.detect = C.recorder(shot.points); s.detectResult = null; stopDetect();
+            // Keeps polling while the app is in the background and the BMW menu is open.
+            detectTimer = setInterval(() => {
+                if (!s.detect || closing) return stopDetect();
+                if (Date.now() - s.detect.startedAt > 300000) { stopDetect(); return message('Erkennung nach 5 Minuten beendet · Auswerten oder neu starten'); }
+                audio.snapshot().then((x) => { if (s.detect) { C.observe(s.detect, x.points); s.detectFound = C.changedControls(s.detect).length; renderLoop && renderLoop.kick(); } }, () => {});
+            }, 700);
+            s.detectFound = 0;
+            message('Erkennung läuft · Jetzt im BMW-Klangmenü Bass, Höhen, Balance und Fader nacheinander ganz nach links und ganz nach rechts stellen');
             labels();
         }
-        function cancelLearning() {
-            store.update((v) => { v.learning = null; });
-            message('Einrichtung abgebrochen · BMW-Regler im Klangmenü nach Wunsch einstellen'); labels();
+        function detectEvaluate() {
+            if (!s.detect) return detectStart();
+            stopDetect();
+            try { s.detectResult = C.detect(s.detect); }
+            catch (e) { s.detectResult = null; s.detect = null; labels(); throw e; }
+            s.detect = null; labels();
+            message(s.detectResult.length + ' BMW-Regler erkannt · Prüfen und speichern');
         }
+        async function detectSave() {
+            const result = s.detectResult;
+            if (!result) return detectEvaluate();
+            store.update((v) => {
+                result.forEach((b) => {
+                    Object.keys(v.bindings).forEach((k) => { if (v.bindings[k].id === b.id) delete v.bindings[k]; });
+                    v.bindings[b.control] = b;
+                });
+                v.learning = null;
+            });
+            s.detectResult = null; labels(); await read();
+            message('BMW-Klang eingerichtet · Regler unter BMW-Klang verwenden');
+        }
+        function detectCancel() { stopDetect(); s.detect = null; s.detectResult = null; labels(); message('Erkennung abgebrochen'); }
+        // ---- CarPlay live EQ ----
+        const carplayStatus = () => s.dspStatus && s.dspStatus.carplay;
+        async function carplayRequest(action) {
+            if (!s.dspOnline || !carplayStatus()) throw new Error('DSP-Dienst 0.3.0 nicht verbunden. Im MGU Store aktualisieren.');
+            if (Date.now() - standstillAt > 4500) throw new Error('Nur im Stand: CarPlay startet dafür kurz neu.');
+            if (!s.carplayConfirm || s.carplayConfirm.action !== action || Date.now() - s.carplayConfirm.at > 8000) {
+                s.carplayConfirm = { action, at: Date.now() };
+                return message('Nochmal tippen zum Bestätigen · CarPlay startet neu, Ton und Bild fehlen ca. 10 Sekunden');
+            }
+            s.carplayConfirm = null;
+            message(action === 'disable' ? 'CarPlay-EQ wird ausgeschaltet · CarPlay startet neu …' : 'CarPlay-EQ wird eingeschaltet · CarPlay startet neu …');
+            s.dspStatus = await dspRequest({ op: 'carplay', action }, Object.assign({}, dspOpts, { timeout: 60000 }));
+            const cp = carplayStatus();
+            message(cp.phase === 'active' ? 'CarPlay-EQ aktiv · DSP EIN / BYPASS wirken sofort auf CarPlay-Musik'
+                : cp.enabled ? 'CarPlay-EQ eingeschaltet · ' + (cp.error || 'wartet') : 'CarPlay-EQ aus · CarPlay läuft original');
+        }
+        function carplayToggle() { const cp = carplayStatus(); return carplayRequest(cp && cp.enabled ? 'disable' : 'enable'); }
         async function primary() {
             if (s.profileEdit) return saveName();
-            if (s.page === 3) return capture();
+            if (s.page === 3) return s.detectResult ? detectSave() : s.detect ? detectEvaluate() : detectStart();
+            if (s.page === 5) return carplayToggle();
             if (s.page === 4) {
                 const file = store.export({ bindings: bindings(), learning: store.state.learning, snapshot: s.snapshot, errors: audio.errors,
                     dsp: s.dspStatus, dspOnline: s.dspOnline, bmwRoute: s.bmwSource, bmwTest: s.bmwTest, testMusic: s.testMusic, lastMessage: s.diagnostics });
@@ -306,31 +361,37 @@ mgu.run({
             return apply();
         }
         function labels() {
-            const learning = !!store.state.learning;
             ui.text('BTN_PROFILE_EDIT', s.profileEdit ? 'Bearbeitung abbrechen' : 'Profil bearbeiten');
             if (s.profileEdit) {
                 [['BTN_NEXT', 'Zeichen wählen'], ['BTN_DEC', 'Vorheriges Zeichen'], ['BTN_INC', 'Nächstes Zeichen'],
                  ['BTN_APPLY', 'Name speichern']].forEach((x) => ui.text(x[0], x[1]));
                 return;
             }
-            [['BTN_NEXT', s.page === 2 ? 'Profil wählen' : 'Regler wählen'],
-             ['BTN_DEC', s.page === 2 ? 'Speichern' : s.page === 3 ? learning ? 'Abbrechen' : 'Neu zuordnen' : s.page === 4 ? 'Entwurf verwerfen' : '−'],
-             ['BTN_INC', s.page === 2 ? 'Vorschau laden' : s.page === 3 ? 'Messung erfassen' : s.page === 4 ? 'Neu verbinden' : '+'],
-             ['BTN_APPLY', s.page === 3 ? learning ? 'Messung erfassen' : 'Einrichten starten' : s.page === 4 ? 'Diagnose exportieren' : 'Übernehmen'],
+            const cp = s.dspStatus && s.dspStatus.carplay;
+            [['BTN_NEXT', s.page === 2 ? 'Profil wählen' : s.page === 0 ? 'Band wählen' : 'Regler wählen'],
+             ['BTN_DEC', s.page === 2 ? 'Speichern' : s.page === 3 ? 'Abbrechen' : s.page === 4 ? 'Entwurf verwerfen' : s.page === 5 ? 'Status lesen' : '−'],
+             ['BTN_INC', s.page === 2 ? 'Vorschau laden' : s.page === 3 ? 'Auswerten' : s.page === 4 ? 'Neu verbinden' : s.page === 5 ? 'Jetzt aktivieren' : '+'],
+             ['BTN_APPLY', s.page === 3 ? s.detectResult ? 'Erkennung speichern' : s.detect ? 'Auswerten' : 'Erkennung starten'
+                : s.page === 4 ? 'Diagnose exportieren' : s.page === 5 ? cp && cp.enabled ? 'CarPlay-EQ aus' : 'CarPlay-EQ ein' : 'Übernehmen'],
              ['BTN_PAGE', 'Ansicht wechseln'], ['BTN_REFRESH', 'Werte lesen']].forEach((x) => ui.text(x[0], x[1]));
         }
         const actions = {
             select(id) {
                 if (s.busy || store.state.learning && s.page === 3) return;
                 const i = C.CONTROLS.findIndex((c) => c.id === id); if (i < 0) return;
-                if (s.page === 0) s.selected.eq = i % 7;
-                else if (s.page === 3) s.selected.setup = i;
+                if (s.page === 0 || s.page === 3 || s.page === 5) return;
                 else if (!bindings()[id]) { s.selected.setup = i; page(3); }
                 else s.selected[C.CONTROLS[i].group === 'eq' ? 'eq' : 'tone'] = C.CONTROLS.filter((c) => c.group === C.CONTROLS[i].group).findIndex((c) => c.id === id);
             },
             set(id, n) { if (bindings()[id]) stage(id, C.rawFromNormalized(bindings()[id], n)); },
+            band(i) { if (!s.busy) { s.selected.eq = i; renderLoop && renderLoop.kick(); } },
+            carplayToggle: () => run(carplayToggle),
+            carplayActivate: () => run(async () => carplayRequest('activate')),
+            carplayRefresh: () => run(async () => { await readDsp(); message('CarPlay-Status gelesen'); }),
+            detectStart: () => run(detectStart), detectEvaluate: () => run(async () => detectEvaluate()),
+            detectSave: () => run(detectSave), detectCancel: () => run(async () => detectCancel()),
             gain(i, db) { editDsp((v) => { v.bands[i].gainDb = C.clamp(Math.round(db * 2) / 2, -12, 12); }); },
-            parameter() { s.dspParameter = (s.dspParameter + 1) % 4; message('DSP-Regler: ' + ['Gain in dB', 'Frequenz in Hz', 'Q / Bandbreite', 'Vorverstärkung in dB'][s.dspParameter]); },
+            parameter() { s.dspParameter = (s.dspParameter + 1) % PARAMS.length; message('DSP-Regler: ' + PARAMS[s.dspParameter]); },
             toggleDsp() { return run(async () => setBypass(!s.dspConfig.enabled)); },
             dspOn() { return run(async () => setBypass(true)); },
             dspBypass() { return run(async () => setBypass(false)); },
@@ -354,12 +415,16 @@ mgu.run({
             headroom() { editDsp((v) => { v.autoHeadroom = !v.autoHeadroom; }); },
             profile(i) { if (!s.busy) s.selected.profile = i; },
             apply: () => run(apply), next, adjust,
-            neutral() { if (s.page === 0) return editDsp((v) => { v.bands[s.selected.eq].gainDb = 0; }); const c = selected(); if (bindings()[c.id]) stage(c.id, bindings()[c.id].center); },
+            neutral() { if (s.page === 0) return editDsp((v) => { v.bands[Math.min(s.selected.eq, v.bands.length - 1)].gainDb = 0; }); const c = selected(); if (bindings()[c.id]) stage(c.id, bindings()[c.id].center); },
+            resetBand() {
+                editDsp((v) => {
+                    const i = Math.min(s.selected.eq, v.bands.length - 1), d = DSP.defaults().bands[i];
+                    if (d) v.bands[i] = d;
+                });
+            },
             discard() { if (s.busy) return; s.draft = {}; s.base = {}; s.dspDraft = null; message('Vorbereitete Änderungen verworfen'); },
             load: () => run(async () => loadProfile()),
-            save: () => run(async () => saveProfile()), capture: () => run(capture),
-            cancel: () => run(async () => cancelLearning()),
-            setup: () => run(async () => startLearning()), export: () => run(primary),
+            save: () => run(async () => saveProfile()), export: () => run(primary),
         };
         ui.onClick('BTN_NEXT', next);
         ui.onClick('BTN_MUSIC', () => actions.testMusic());
@@ -377,7 +442,8 @@ mgu.run({
         ui.onClick('BTN_DEC', () => run(async () => {
             if (s.profileEdit) profileChar(-1);
             else if (s.page === 2) saveProfile();
-            else if (s.page === 3) store.state.learning ? cancelLearning() : startLearning();
+            else if (s.page === 3) detectCancel();
+            else if (s.page === 5) { await readDsp(); message('CarPlay-Status gelesen'); }
             else if (s.page === 4) { s.draft = {}; s.base = {}; s.dspDraft = null; message('Vorbereitete Änderungen verworfen'); }
             else { s.busy = false; adjust(-1); s.busy = true; }
             labels();
@@ -385,7 +451,8 @@ mgu.run({
         ui.onClick('BTN_INC', () => run(async () => {
             if (s.profileEdit) profileChar(1);
             else if (s.page === 2) { loadProfile(); }
-            else if (s.page === 3) await capture();
+            else if (s.page === 3) detectEvaluate();
+            else if (s.page === 5) await carplayRequest('activate');
             else if (s.page === 4) { await audio.connect(); await read(); message(s.connected ? 'Audioverbindung bereit' : 'Keine Audioantwort · Diagnose prüfen'); }
             else { s.busy = false; adjust(1); s.busy = true; }
         }));
@@ -409,7 +476,7 @@ mgu.run({
             if (!visible) stopMusic();
             else {
                 statusTimer = setInterval(() => {
-                    if (s.busy || closing || (s.page !== 0 && s.page !== 4)) return;
+                    if (s.busy || closing || (s.page !== 0 && s.page !== 4 && s.page !== 5)) return;
                     Promise.all([readDsp(), readRoute()]).then(() => renderLoop.kick());
                 }, 1800);
                 if (Date.now() - lastRefresh > 3000 && !s.busy) run(read);
@@ -422,6 +489,8 @@ mgu.run({
             clearTimeout(eventTimer);
             eventTimer = setTimeout(() => { if (!s.busy && ui.isVisible('MAIN')) run(read); }, 450);
         };
+        // The four-capture learning of 0.3.x is replaced by automatic detection.
+        if (store.state.learning) { try { store.update((v) => { v.learning = null; }); } catch (e) { log.warn(e); } }
         labels(); render().catch((e) => log.warn(e));
         // Complete OAP initialization before trying audio services that may be absent.
         setImmediate(() => run(async () => {

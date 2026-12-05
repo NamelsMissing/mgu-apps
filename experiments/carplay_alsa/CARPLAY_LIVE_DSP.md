@@ -92,6 +92,21 @@ Third attempt with the ABI-fixed probe: preflight clean, SIGKILL restart path, n
 
 About 8–9× slower than the development PC. The averages leave a wide margin; the maxima are most likely preemption on the busy head unit (the benchmark runs at normal priority, CarPlay's audio thread uses `libschedconfig`/RT limits), and even 3.4 ms is small against the 64 ms (3072-frame) ALSA buffer CarPlay negotiates. The bypass path is not free (~0.2 ms): it still converts and clamps every sample; a pure pass-through when disarmed costs nothing because the interposer then calls the real `writei` directly.
 
+### Shipped with DSP 0.3.0 / Equalizer 0.4.0 (2026-12-05)
+
+After the successful live test the filter ships as `native/equalizer-dsp/libmgu_cp_live.so`:
+- `build_carplay_filter.sh` builds it with `-Os` against the `mgu_abi/` stubs, and `libmgu_cp_live.sources` pins the source hashes;
+- the root service switches it on and off through `native/equalizer-dsp/carplay.js`. The steps are the same as in the manual test: preflight, runtime drop-in with `SuccessExitStatus=SIGKILL`, SIGKILL + start, a mapped check and automatic rollback;
+- it re-applies itself after boot, guarded by the boot counter and crash detection.
+
+The switch is the **CarPlay** tab of the Equalizer app (parked, confirmed twice). Changes from the tested build:
+- up to 16 bands, 15 by default on the 2/3-octave grid;
+- low/high shelf filters;
+- snapshot layout 2 (556 bytes); layout 1 is still read, and the filter installed on 05.12.2026 ignores layout 2, so it passes audio through;
+- auto headroom from the real curve maximum instead of the sum of gains.
+
+Expected CPU cost: on the development PC, 15 bands take 1.25× the 7-band time per block (bench: 105 µs vs 85 µs). In the car that is about 0.5 ms average per 1024-frame block (2.3 % of a period). A reconfiguration still warms the new filters with 2048 frames and costs about 3 ms once, against a 64 ms ALSA buffer. The auto-headroom evaluation computes coefficients and trig values once per change. Still to be measured in the car.
+
 ### First live CarPlay EQ test 2026-12-05 (G21, wireless CarPlay, parked)
 
 Live filter (`-Os`, built against `mgu_abi/` stubs, sha256 `bc3f4cc0…061f`, 26288 bytes) preloaded behind Waze on Cluster 0.14.29 (`LD_PRELOAD=libschedconfig.so.1 libwocpatch.so libmgu_cp_live.so`) through the runtime drop-in `/run/systemd/system/carplay.service.d/60-mgu-cp-probe.conf` with `MGU_CP_LIVE_SNAPSHOT=/run/mgu-equalizer-pub/carplay.snapshot` and `MGU_CP_LIVE_STATUS=/tmp/mgu-cp-live.status`. Restart via `cp-restart.sh` (SIGKILL + start), no reboot, no `OnFailure`; Waze's patch stayed loaded.
@@ -150,6 +165,6 @@ The test verifies actual gain on 100-Hz stereo samples, exact-device isolation, 
 2. Verify interception for the actual tested mode (including direct mmap_begin/commit paths if used) and verify latency, thread safety, partial writes, timeouts, and system stability in an isolated harness.
 3. ~~Implement a bounded, versioned, realtime-safe snapshot bridge from the existing DSP control service to native EQ filters.~~ Done offline (see above). Still open: CPU cost on the MGU (Intel Atom A3960, 4 cores, x86_64). Read access: DSP 0.2.3 publishes a world-readable copy at `/run/mgu-equalizer-pub/carplay.snapshot`.
 4. ~~Parked-only, reversible test with a manual enable gate~~ Done 2026-12-05 for music (see "First live CarPlay EQ test"). Still open: a longer test on the drive with calls, Siri and navigation prompts. Requirements: isolate alerts, phone and emergency channels. Include a documented rollback that restores unmodified CarPlay immediately on a fault.
-5. Only after verified stock CarPlay music output should this become an optional MGU Store component, **disabled by default** and isolated to CarPlay music.
+5. ~~Optional Store component, disabled by default, isolated to CarPlay music~~ Done in DSP 0.3.0 (switch in the Equalizer app). Still open: first in-car run of the shipped switch, 15-band CPU measurement, a drive with calls/Siri/navigation and 44.1 kHz sources.
 
 Equalizer 0.3.0 uses the separate `OapGenericMedia` MediaPlayer instance for local A/B files. The MediaPlayer contract provides file playback and transport controls. [Integration report](../../docs/equalizer-audio-integration.md)

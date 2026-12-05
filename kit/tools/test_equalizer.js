@@ -137,6 +137,41 @@ async function main() {
             assert.equal(new Storage(dir, log).state.learning.shots.length, 1);
         } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
+    await test('automatic detection assigns Bass, Höhen, Balance, Fader in the order they were moved', () => {
+        const sink = (key, value) => ({ kind: 'sink', entity: 1024, key, value, name: 'MediaSink_Front' });
+        let v = { 3: 0, 4: 0, 5: 0, 6: 0, 9: 30 };
+        const snap = () => Object.keys(v).map((k) => sink(Number(k), v[k]));
+        const rec = C.recorder(snap());
+        C.observe(rec, snap());                       // nothing moved yet
+        for (const [k, seq] of [[3, [-6, 6, 2]], [4, [-6, 6, 0]], [5, [-10, 10, 0]]]) for (const x of seq) { v[k] = x; C.observe(rec, snap()); }
+        assert.strictEqual(rec.observed, 5);
+        const found = C.detect(rec);
+        assert.deepStrictEqual(found.map((b) => [b.control, b.key, b.low, b.center, b.high]), [['bass', 3, -6, 0, 6], ['treble', 4, -6, 0, 6], ['balance', 5, -10, 0, 10]]);
+        assert(found.every((b) => C.validBinding(b) && b.id === 'sink:1024:' + b.key && b.detected && b.name === 'MediaSink_Front'));
+    });
+    await test('values that always change together count as one control (sink preferred)', () => {
+        let a = 0;
+        const snap = () => [point(a, 30), { kind: 'sink', entity: 7, key: 3, value: a }, { kind: 'car', entity: 1, key: 9, value: a * 2 }];
+        const rec = C.recorder(snap());
+        for (const x of [-12, 12, 0]) { a = x; C.observe(rec, snap()); }
+        const found = C.detect(rec);
+        assert.strictEqual(found.length, 1); assert.strictEqual(found[0].kind, 'sink'); assert.strictEqual(found[0].control, 'bass');
+    });
+    await test('detection refuses empty, simultaneous, too many or tiny changes', () => {
+        const rec = C.recorder([point(0, 30), point(0, 31)]);
+        assert.throws(() => C.detect(C.observe(rec, [point(0, 30), point(0, 31)])), /Keine Änderung/);
+        C.observe(rec, [point(1, 30), point(0, 31)]);           // 1 step is not a range
+        assert.throws(() => C.detect(rec), /Keine Änderung/);
+        const both = C.recorder([point(0, 30), point(0, 31)]);
+        C.observe(both, [point(-5, 30), point(3, 31)]); C.observe(both, [point(5, 30), point(-3, 31)]); C.observe(both, [point(5, 30), point(0, 31)]);
+        assert.throws(() => C.detect(both), /gleichzeitig/);
+        const many = C.recorder([0, 1, 2, 3, 4].map((k) => point(0, 40 + k)));
+        [0, 1, 2, 3, 4].forEach((k) => { C.observe(many, [0, 1, 2, 3, 4].map((j) => point(j <= k ? 5 : 0, 40 + j))); C.observe(many, [0, 1, 2, 3, 4].map((j) => point(j < k ? 5 : j === k ? -5 : 0, 40 + j))); });
+        assert.throws(() => C.detect(many), /unabhängig/);
+        const fresh = C.recorder([point(0, 30)]);
+        C.observe(fresh, [point(0, 30), point(9, 77)]);         // values that appear later are ignored
+        assert.strictEqual(fresh.observed, 1);
+    });
     console.log(count + ' tests passed');
 }
 module.exports = { provider, binding };
