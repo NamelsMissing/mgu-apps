@@ -78,7 +78,7 @@ Third attempt with the ABI-fixed probe: preflight clean, SIGKILL restart path, n
 - One writer thread per handle (`foreign_tid_writes=0`); a new thread per open. Largest gap between music writes 38 ms (period 21.3 ms).
 - The music PCM is reopened on every source change; the interposer already re-arms on open.
 - **Bug found:** all hw_params getters reported failure. alsa-lib exports them as old `ALSA_0.9` (returns the value) and new `ALSA_0.9.0rc4`; on glibc 2.27 a plain `dlsym(RTLD_NEXT, …)` returned the old ABI. The live filter had the same lookup and would therefore never have armed (fail-safe bypass). Fixed: getters are resolved with `dlvsym(…, "ALSA_0.9.0rc4")` in the probe (v2, also logs `getter_rc`), the live filter and `alsa_route_probe.c`; CI rejects unversioned lookups.
-- Still unknown: the sample format of the music PCM (S16 vs. S24/S32). Probe v2 will report it.
+- **Probe v2 (same day, `dlvsym` getters, `getter_rc=0`):** `CarPlayMain_CF_48_STEREO` negotiates `format=2` (S16_LE), 2 channels, 48000 Hz, `access=3` (RW_INTERLEAVED), period 1024, buffer 3072 frames. `CarPlayAlternate_CF_24_MONO`: S16_LE, 1 channel, 24000 Hz, RW_INTERLEAVED, period 256, buffer 1024. This matches exactly what the live filter arms on (48 kHz S16LE stereo RW); the getter fix is confirmed in the car. Log: `/var/opt/mgu-cp-probe/probe-v2-20261205.log`.
 
 ### Field note 2026-12-01, second attempt: glibc symbol binding
 
