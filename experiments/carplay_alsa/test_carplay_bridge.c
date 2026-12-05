@@ -224,6 +224,10 @@ int main(int argc, char **argv) {
     write_snapshot(snap_path, 1, 6, 9000);
     assert(snd_pcm_close(target) == 0);
     assert(setenv("MGU_CP_LIVE_SNAPSHOT", snap_path, 1) == 0);
+    char status_path[600];
+    snprintf(status_path, sizeof status_path, "%s.status", snap_path);
+    unlink(status_path);
+    assert(setenv("MGU_CP_LIVE_STATUS", status_path, 1) == 0);
     assert(snd_pcm_open(&target, TARGET, 0, 0) == 0);
     assert(snd_pcm_hw_params(target, &okay) == 0);
     assert(mgu_cp_live_bridge_start(snap_path, 20) != 0); /* already running via the gate */
@@ -233,7 +237,24 @@ int main(int argc, char **argv) {
         play(target);
     }
     assert(stats().applied_revision == 9000 && stats().armed);
+    /* Status file (bridge thread, atomics only) reflects the armed filter and DSP timing. */
+    {
+        char text[1024] = {0};
+        for (int i = 0; i < 400; i++) {
+            FILE *f = fopen(status_path, "r");
+            if (f) { size_t n = fread(text, 1, sizeof text - 1, f); text[n] = 0; fclose(f); }
+            if (strstr(text, "applied_revision=9000") && strstr(text, "armed=1")) break;
+            struct timespec ts = {0, 10 * 1000000L};
+            nanosleep(&ts, NULL);
+            play(target);
+        }
+        assert(strstr(text, "armed=1 negotiated=1 rate=48000 applied_valid=1 applied_revision=9000"));
+        assert(strstr(text, "dsp_blocks=") && strstr(text, "dsp_max_us="));
+        assert(!strstr(text, "dsp_blocks=0 "));
+    }
     mgu_cp_live_bridge_stop();
+    unlink(status_path);
+    unsetenv("MGU_CP_LIVE_STATUS");
     unsetenv("MGU_CP_LIVE_SNAPSHOT");
 
     assert(snd_pcm_close(target) == 0);

@@ -8,6 +8,9 @@
 #include "carplay_live_filter.h"
 #include "eq_snapshot.h"
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -79,6 +82,11 @@ static unsigned g_bridge_interval_ms;
 /* Consumer state, all under g_lock. */
 static int g_have_desired, g_desired_dirty, g_fading_out, g_applied_valid;
 static uint32_t g_applied_revision;
+/* Lock-free mirrors and DSP timing for the optional status file (never g_lock). */
+static _Atomic(int) g_status_valid, g_status_rate, g_status_negotiated;
+static _Atomic(uint32_t) g_status_revision;
+static _Atomic(uint64_t) g_dsp_blocks, g_dsp_ns_total, g_dsp_ns_max;
+static char g_status_path[BRIDGE_PATH_MAX];
 
 /* alsa-lib exports the hw_params getters twice: ALSA_0.9 (old API, returns the
  * value) and ALSA_0.9.0rc4 (stores it, returns 0). On the MGU (glibc 2.27) a plain
@@ -146,6 +154,8 @@ static void bridge_apply(void) {
     const BridgeSlot *d = &g_slots[g_front];
     g_desired_dirty = 0;
     g_applied_valid = d->valid; g_applied_revision = d->revision;
+    atomic_store_explicit(&g_status_valid, d->valid, memory_order_relaxed);
+    atomic_store_explicit(&g_status_revision, d->revision, memory_order_relaxed);
     atomic_fetch_add(&g_bridge_applies, 1);
     if (d->valid && d->config.enabled) {
         if (atomic_load(&g_armed)) {
@@ -233,10 +243,40 @@ int mgu_cp_live_bridge_poll(const char *path) {
     pthread_mutex_unlock(&g_bridge_lock);
     return rc;
 }
+/* Bridge thread only: text status for in-car checks, atomics only (no g_lock),
+ * replaced atomically. Enabled by MGU_CP_LIVE_STATUS=<path>. */
+static void write_status(void) {
+    if (!g_status_path[0]) return;
+    char tmp[BRIDGE_PATH_MAX + 8], text[768];
+    snprintf(tmp, sizeof tmp, "%s.tmp", g_status_path);
+    const uint64_t blocks = atomic_load(&g_dsp_blocks);
+    const int n = snprintf(text, sizeof text,
+        "armed=%d negotiated=%d rate=%d applied_valid=%d applied_revision=%u\n"
+        "write_calls=%llu processed_frames=%llu bypassed_frames=%llu unsupported=%llu partial_writes=%llu\n"
+        "dsp_blocks=%llu dsp_avg_us=%.1f dsp_max_us=%.1f\n"
+        "bridge_polls=%llu publishes=%llu applies=%llu rejects=%llu last_error=%d\n",
+        atomic_load(&g_armed), atomic_load(&g_status_negotiated), atomic_load(&g_status_rate),
+        atomic_load(&g_status_valid), (unsigned)atomic_load(&g_status_revision),
+        (unsigned long long)atomic_load(&g_write_calls), (unsigned long long)atomic_load(&g_processed_frames),
+        (unsigned long long)atomic_load(&g_bypassed_frames), (unsigned long long)atomic_load(&g_unsupported),
+        (unsigned long long)atomic_load(&g_partials), (unsigned long long)blocks,
+        blocks ? atomic_load(&g_dsp_ns_total) / 1000.0 / blocks : 0.0, atomic_load(&g_dsp_ns_max) / 1000.0,
+        (unsigned long long)atomic_load(&g_bridge_polls), (unsigned long long)atomic_load(&g_bridge_publishes),
+        (unsigned long long)atomic_load(&g_bridge_applies), (unsigned long long)atomic_load(&g_bridge_rejects),
+        atomic_load(&g_bridge_last_error));
+    if (n <= 0) return;
+    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (fd < 0) return;
+    const int ok = write(fd, text, (size_t)(n < (int)sizeof text ? n : (int)sizeof text - 1)) > 0;
+    close(fd);
+    if (ok) rename(tmp, g_status_path);
+}
 static void *bridge_main(void *arg) {
     (void)arg;
+    unsigned polls = 0;
     while (!atomic_load(&g_bridge_stop)) {
         (void)mgu_cp_live_bridge_poll(g_bridge_path);
+        if (++polls % 4 == 0) write_status();
         for (unsigned waited = 0; waited < g_bridge_interval_ms && !atomic_load(&g_bridge_stop); waited += 10) {
             struct timespec ts = {0, 10 * 1000000L};
             nanosleep(&ts, NULL);
@@ -250,6 +290,9 @@ int mgu_cp_live_bridge_start(const char *path, unsigned interval_ms) {
     if (g_bridge_thread_running) { pthread_mutex_unlock(&g_bridge_ctl_lock); return -EALREADY; }
     strcpy(g_bridge_path, path);
     g_bridge_interval_ms = interval_ms;
+    const char *status = getenv("MGU_CP_LIVE_STATUS");
+    if (status && *status && strlen(status) < BRIDGE_PATH_MAX) strcpy(g_status_path, status);
+    else g_status_path[0] = 0;
     atomic_store(&g_bridge_stop, 0);
     /* The helper thread must never receive the host process's signals. */
     sigset_t all, old;
@@ -306,6 +349,8 @@ int snd_pcm_hw_params(snd_pcm_t *pcm, snd_pcm_hw_params_t *params) {
             g_format = format; g_channels = channels; g_rate = rate; g_access = access;
             g_negotiated = mgu_eq_sample_bytes(format) && channels == 2 && (rate == 44100 || rate == 48000) &&
                 (access == ACCESS_RW_INTERLEAVED || access == ACCESS_MMAP_INTERLEAVED);
+            atomic_store_explicit(&g_status_rate, (int)rate, memory_order_relaxed);
+            atomic_store_explicit(&g_status_negotiated, g_negotiated, memory_order_relaxed);
         } else atomic_fetch_add(&g_unsupported, 1);
     }
     pthread_mutex_unlock(&g_lock);
@@ -339,7 +384,19 @@ static snd_pcm_sframes_t filter_write(snd_pcm_t *pcm, const void *buf,
         return original(pcm, buf, frames);
     }
     MguEqDsp previous = g_dsp; /* rollback snapshot for short/error writes */
-    if (mgu_eq_process(&g_dsp, g_format, buf, g_scratch, frames) != 0) {
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    const int dsp_rc = mgu_eq_process(&g_dsp, g_format, buf, g_scratch, frames);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    {
+        const int64_t ns = (int64_t)(t1.tv_sec - t0.tv_sec) * 1000000000 + (t1.tv_nsec - t0.tv_nsec);
+        const uint64_t v = ns > 0 ? (uint64_t)ns : 0;
+        atomic_fetch_add_explicit(&g_dsp_blocks, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_dsp_ns_total, v, memory_order_relaxed);
+        uint64_t cur = atomic_load_explicit(&g_dsp_ns_max, memory_order_relaxed);
+        while (v > cur && !atomic_compare_exchange_weak_explicit(&g_dsp_ns_max, &cur, v, memory_order_relaxed, memory_order_relaxed)) {}
+    }
+    if (dsp_rc != 0) {
         g_dsp = previous;
         atomic_fetch_add(&g_unsupported, 1);
         atomic_fetch_add(&g_bypassed_frames, frames);
