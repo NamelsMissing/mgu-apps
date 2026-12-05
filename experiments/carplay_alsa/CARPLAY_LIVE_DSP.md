@@ -92,6 +92,27 @@ Third attempt with the ABI-fixed probe: preflight clean, SIGKILL restart path, n
 
 About 8–9× slower than the development PC. The averages leave a wide margin; the maxima are most likely preemption on the busy head unit (the benchmark runs at normal priority, CarPlay's audio thread uses `libschedconfig`/RT limits), and even 3.4 ms is small against the 64 ms (3072-frame) ALSA buffer CarPlay negotiates. The bypass path is not free (~0.2 ms): it still converts and clamps every sample; a pure pass-through when disarmed costs nothing because the interposer then calls the real `writei` directly.
 
+### First live CarPlay EQ test 2026-12-05 (G21, wireless CarPlay, parked)
+
+Live filter (`-Os`, built against `mgu_abi/` stubs, sha256 `bc3f4cc0…061f`, 26288 bytes) preloaded behind Waze on Cluster 0.14.29 (`LD_PRELOAD=libschedconfig.so.1 libwocpatch.so libmgu_cp_live.so`) through the runtime drop-in `/run/systemd/system/carplay.service.d/60-mgu-cp-probe.conf` with `MGU_CP_LIVE_SNAPSHOT=/run/mgu-equalizer-pub/carplay.snapshot` and `MGU_CP_LIVE_STATUS=/tmp/mgu-cp-live.status`. Restart via `cp-restart.sh` (SIGKILL + start), no reboot, no `OnFailure`; Waze's patch stayed loaded.
+
+Test in the Equalizer app: 100 Hz +6.5 dB, Q 1.0, headroom auto −6.5 dB; switched between *Bypass ein* and *DSP ein* (each with *DSP übernehmen*) while playing music from the phone over CarPlay.
+
+- **By ear:** Bypass unchanged. DSP on: music overall quieter, bass at the same level, exactly what +6.5 dB at 100 Hz with −6.5 dB headroom should do. No crackling, no dropouts, switching was smooth.
+- **Status file** at the end (final state Bypass):
+
+```
+armed=0 negotiated=1 rate=48000 applied_valid=1 applied_revision=4
+write_calls=5995 processed_frames=1123328 bypassed_frames=5015552 unsupported=0 partial_writes=0
+dsp_blocks=1097 dsp_avg_us=387.7 dsp_max_us=761.4
+bridge_polls=644 publishes=3 applies=3 rejects=0 last_error=0
+```
+
+  About 23 s of music were filtered and 104 s passed through. The 48 kHz S16LE stereo negotiation was recognised, there were no unsupported formats, no partial writes and no rejected snapshots, and all 3 settings changes from the app were applied. DSP time inside CarPlay was 0.39 ms on average (1.8 % of a 21.33 ms period) and 0.76 ms at most (3.6 %). That is lower than the benchmark maxima, because it runs in CarPlay's own audio thread.
+- **Rollback:** `rollback.sh` removed the drop-in and env file and restarted CarPlay via SIGKILL + start. CarPlay came back `active` with the original `LD_PRELOAD` (schedconfig + Waze only), and `DropInPaths` shows just `50-waze-on-cluster.conf`.
+
+Result: the CarPlay bridge works end to end in the car (app → DSP service → public snapshot → bridge thread → audio thread). Still open before a Store component: a longer drive test (phone calls, Siri and navigation prompts on the other PCMs must stay untouched), 44.1 kHz sources, and a persistent, default-off enable gate instead of the manual `/run` drop-in.
+
 ### Field note 2026-12-01, second attempt: glibc symbol binding
 
 The SIGKILL + `systemctl start` path worked (no `OnFailure`), but the new carplay process died at startup: `relocation error: libmgu_cp_probe.so: symbol dlsym version GLIBC_2.2.5 not defined in file libc.so.6 with link time reference`. The `.symver` pins fixed the version but not the file: linked on glibc 2.39, `dlsym`/`pthread_*` are recorded against `libc.so.6`, while glibc 2.27 has them in `libdl.so.2`/`libpthread.so.0`. The unit failed with `exit-code`, `mediaddpserver` was killed, and the MGU restarted again. Waze on Cluster's recovery counted two patched crashes and turned its in-memory CarPlay patch off (its *Patch* button applies it again). Fixed with the `mgu_abi/` link stubs and checker; the live filter had the same problem plus `fstat@GLIBC_2.33` and `pow@GLIBC_2.29` and is fixed too.
@@ -128,7 +149,7 @@ The test verifies actual gain on 100-Hz stereo samples, exact-device isolation, 
 1. **Runtime format probe** (`carplay_format_probe.c`, see below, not yet run in the car). G21 measurements of 2026-11-29: CarPlay uses `libasound` + the smartx plugin (no `/dev/snd` handles), Cinemo `DeviceSampleRate 0` (rate follows the source, hence 44.1 kHz support), `DevicePeriod 10` ms, `carplay` runs as `cia_13002` under `WatchdogSec=30`, Waze on Cluster already preloads `libwocpatch.so` via a drop-in. Still needed: verification on the actual HU of CarPlay audio PCM format (S16, S24 or other), 48-kHz frame rate, access mode (RW vs MMAP), thread/concurrency behavior, and source-name ownership. Observing a SHM pathname or ALSA symbols alone is insufficient.
 2. Verify interception for the actual tested mode (including direct mmap_begin/commit paths if used) and verify latency, thread safety, partial writes, timeouts, and system stability in an isolated harness.
 3. ~~Implement a bounded, versioned, realtime-safe snapshot bridge from the existing DSP control service to native EQ filters.~~ Done offline (see above). Still open: CPU cost on the MGU (Intel Atom A3960, 4 cores, x86_64). Read access: DSP 0.2.3 publishes a world-readable copy at `/run/mgu-equalizer-pub/carplay.snapshot`.
-4. Conduct a parked-only, reversible test with an explicit manual enable gate; isolate alerts, phone and emergency channels. Include a documented rollback that restores unmodified CarPlay immediately on a fault.
+4. ~~Parked-only, reversible test with a manual enable gate~~ Done 2026-12-05 for music (see "First live CarPlay EQ test"). Still open: a longer test on the drive with calls, Siri and navigation prompts. Requirements: isolate alerts, phone and emergency channels. Include a documented rollback that restores unmodified CarPlay immediately on a fault.
 5. Only after verified stock CarPlay music output should this become an optional MGU Store component, **disabled by default** and isolated to CarPlay music.
 
 Equalizer 0.3.0 uses the separate `OapGenericMedia` MediaPlayer instance for local A/B files. The MediaPlayer contract provides file playback and transport controls. [Integration report](../../docs/equalizer-audio-integration.md)
