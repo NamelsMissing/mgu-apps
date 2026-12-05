@@ -1,22 +1,22 @@
 'use strict';
-// CarPlay live EQ switch, owned by the root DSP service.
+// CarPlay live EQ switch, owned by the root DSP service. Same pattern as
+// Waze on Cluster (checked on the car 05.12.2026):
 //
-// Nothing on the head unit is changed permanently. When the user switches the
-// CarPlay EQ on (parked, in the Equalizer app), the service
-//   1. checks that the filter library loads as the CarPlay user (ld.so preflight),
-//   2. writes /run/mgu-equalizer-carplay/carplay.env (LD_PRELOAD = the current
-//      CarPlay/Waze value + the filter, snapshot and status paths),
-//   3. adds the runtime drop-in /run/systemd/system/carplay.service.d/60-mgu-equalizer.conf
-//      (SuccessExitStatus=SIGKILL + that EnvironmentFile) and reloads systemd,
-//   4. restarts CarPlay like Waze on Cluster: SIGKILL the main PID, wait, start.
-//      Never `systemctl restart/stop carplay`: stock CarPlay can crash while
-//      stopping and OnFailure then reboots the head unit.
-//   5. confirms the library is mapped in the new process, otherwise rolls back.
-// /run is empty after every boot, so the service re-applies the setting once at
-// boot. A boot guard switches the feature off if CarPlay did not run stably with
-// the filter twice in a row, and a crash of CarPlay with the filter switches it
-// off immediately. Bypass in the app needs no restart: the filter reads the
-// snapshot and passes PCM through bit-exactly.
+// * A permanent drop-in /etc/systemd/system/carplay.service.d/60-mgu-equalizer.conf
+//   (SuccessExitStatus=SIGKILL + EnvironmentFile=-/run/mgu-equalizer-carplay/carplay.env).
+//   Without that env file it changes nothing ("-"): CarPlay starts as it ships.
+// * The boot step mgu-equalizer-carplay-boot.service (Before=carplay.service,
+//   after Waze's boot step) runs `carplay.js prepare` at every start. When the
+//   CarPlay EQ is on and the boot guard allows it, it checks that the library
+//   loads (ld.so preflight as the CarPlay user) and writes the env file:
+//   LD_PRELOAD = the current CarPlay/Waze list + the filter. CarPlay then starts
+//   with the filter: no restart at boot.
+// * Switching on or off in the app needs one restart, done like Waze: SIGKILL the
+//   main PID, wait, `systemctl start`. Never `systemctl restart/stop carplay`:
+//   stock CarPlay can crash while stopping and OnFailure then reboots the head unit.
+// * Guards: every armed boot counts; two boots in a row without 2 minutes of
+//   stable CarPlay with the filter switch the feature off. A CarPlay crash with
+//   the filter switches it off at once. Bypass in the app needs no restart.
 const fs = require('fs');
 const path = require('path');
 const childProcess = require('child_process');
@@ -24,15 +24,13 @@ const childProcess = require('child_process');
 const DEFAULTS = {
     unit: 'carplay',
     runtimeDir: '/run/mgu-equalizer-carplay',
-    dropinDir: '/run/systemd/system/carplay.service.d',
+    dropinDir: '/etc/systemd/system/carplay.service.d',
     dropinName: '60-mgu-equalizer.conf',
     wazeEnv: '/run/woc-preload/carplay.env',
     snapshot: '/run/mgu-equalizer-pub/carplay.snapshot',
     statusName: 'mgu-cp-live.status',
     pollMs: 2000,
     confirmMs: 120000,       // filter must run this long in one CarPlay process
-    bootWindowS: 300,        // automatic restarts only this early after boot
-    wazeWaitMs: 90000,       // at boot, wait this long for Waze to write its env
     maxBootAttempts: 2,
     watch: true,
 };
@@ -141,7 +139,8 @@ class CarPlay {
         return true;
     }
     async writeDropin() {
-        const text = '# Equalizer DSP: CarPlay live EQ (runtime only, gone after reboot)\n[Service]\n'
+        const text = '# Equalizer DSP: CarPlay live EQ. Without the env file in /run (written at boot by\n'
+            + '# mgu-equalizer-carplay-boot.service only while the CarPlay EQ is on) CarPlay starts as it ships.\n[Service]\n'
             + 'SuccessExitStatus=SIGKILL\nEnvironmentFile=-' + this.envFile() + '\n';
         if (!fs.existsSync(this.o.dropinDir)) fs.mkdirSync(this.o.dropinDir, 0o755);
         if (readText(this.dropin()) !== text) fs.writeFileSync(this.dropin(), text, { mode: 0o644 });
@@ -246,35 +245,41 @@ class CarPlay {
             return this.deactivate();
         });
     }
-    // Re-apply after a boot (or a service restart) without surprising restarts.
-    async boot() {
-        if (!this.state.enabled) { await this.removeFiles().catch(() => {}); return this.schedule(); }
+    // Boot step, before CarPlay starts (mgu-equalizer-carplay-boot.service).
+    // Never restarts anything; it only decides whether the env file exists.
+    async prepare() {
+        const dropEnv = () => { if (fs.existsSync(this.envFile())) fs.unlinkSync(this.envFile()); };
+        if (!this.state.enabled) { dropEnv(); return 'off'; }
         if (this.state.bootAttempts >= this.o.maxBootAttempts) {
             this.disableWith('Automatisch ausgeschaltet: CarPlay lief zweimal nach dem Start nicht stabil mit Filter.');
-            await this.removeFiles().catch(() => {});
+            dropEnv(); return 'guard';
+        }
+        const unit = await this.show();
+        if (unit.dropins.indexOf(this.dropin()) < 0) { dropEnv(); return 'no-dropin'; }
+        try { await this.preflight(unit); }
+        catch (e) { this.disableWith('Automatisch ausgeschaltet: ' + String(e.message || e)); dropEnv(); return 'preflight'; }
+        this.state.bootAttempts++; this.save();
+        this.writeEnv(unit);
+        return 'armed';
+    }
+    // DSP service start: report what the boot step did, watch from now on.
+    async boot() {
+        if (!this.state.enabled) {
+            if (fs.existsSync(this.envFile()) || fs.existsSync(this.dropin())) {
+                const unit = await this.show();
+                if (!this.mapped(unit.pid)) await this.removeFiles();
+            }
             return this.schedule();
         }
         const unit = await this.show();
-        if (unit.pid > 0 && this.mapped(unit.pid) && fs.existsSync(this.envFile())) {
-            // Service restarted (update, crash) while CarPlay keeps running with the filter.
-            this.writeEnv(unit); this.phase = 'active'; this.pid = this.filterPid = unit.pid; this.pidSince = Date.now();
+        if (unit.pid > 0 && this.mapped(unit.pid)) {
+            if (fs.existsSync(this.envFile())) this.writeEnv(unit);
+            this.phase = 'active'; this.pid = this.filterPid = unit.pid; this.pidSince = Date.now();
             this.watchWaze();
-            return this.schedule();
+        } else {
+            this.phase = 'pending';
+            this.error = 'CarPlay läuft ohne Filter · im Stand „Jetzt aktivieren“ (kurzer Neustart)';
         }
-        if (this.uptime() > this.o.bootWindowS) {
-            this.phase = 'pending'; this.error = 'CarPlay-EQ wird beim nächsten Start aktiv oder mit „Jetzt aktivieren“ im Stand.';
-            return this.schedule();
-        }
-        // Waze on Cluster writes its env after boot and restarts CarPlay itself;
-        // starting earlier would cost a second restart and could lose Waze's patch.
-        if (unit.dropins.indexOf('waze') >= 0) {
-            const until = Date.now() + this.o.wazeWaitMs;
-            while (!fs.existsSync(this.o.wazeEnv) && Date.now() < until) await sleep(1000);
-            await sleep(this.o.wazeSettleMs === undefined ? 5000 : this.o.wazeSettleMs);
-        }
-        this.state.bootAttempts++; this.save();
-        try { await this.exclusive(() => this.activate('boot')); }
-        catch (e) { this.error = String(e.message || e); this.log('CarPlay EQ boot activation failed: ' + this.error); }
         return this.schedule();
     }
     activateNow() {
@@ -327,14 +332,10 @@ class CarPlay {
             return;
         }
         if (unit.pid > 0 && unit.active === 'active' && Date.now() - this.pidSince > 15000) {
-            // Restarted by someone else with an outdated env (Waze), or the
-            // library was rejected: report, restart only early after boot.
+            // Restarted by someone else with an outdated env, or the library was
+            // rejected. Never restart on our own: the app offers "Jetzt aktivieren".
             this.phase = 'pending';
-            this.error = 'CarPlay läuft ohne Filter · Neustart nötig';
-            if (this.uptime() <= this.o.bootWindowS && !this.correctedAt) {
-                this.correctedAt = Date.now();
-                await this.exclusive(() => this.activate('correction')).catch((e) => { this.error = String(e.message || e); });
-            }
+            this.error = 'CarPlay läuft ohne Filter · im Stand „Jetzt aktivieren“ (kurzer Neustart)';
         }
     }
     filterStatus() {
@@ -349,5 +350,14 @@ class CarPlay {
             library: this.libPath, libraryPresent: !!this.libPath && fs.existsSync(this.libPath), filter: this.filterStatus() };
     }
     stop() { this.stopped = true; clearTimeout(this.timer); this.unwatchWaze(); }
+}
+// `node carplay.js prepare`: the boot step. Always exits 0 so CarPlay starts
+// in any case (the unit also uses ExecStart=-).
+if (require.main === module && process.argv[2] === 'prepare') {
+    const cp = new CarPlay({ dataDir: process.env.MGU_DSP_DATA || '/var/opt/mgu-equalizer-dsp/data',
+        libPath: process.env.MGU_DSP_CARPLAY_LIB || '/var/opt/mgu-equalizer-dsp/current/libmgu_cp_live.so',
+        watch: false, log: (m) => console.log(m) });
+    cp.prepare().then((r) => { console.log('CarPlay EQ boot: ' + r); process.exit(0); },
+        (e) => { console.log('CarPlay EQ boot: error ' + (e && e.message || e)); process.exit(0); });
 }
 module.exports = { CarPlay, envValue, unitEnvValue, parseStatus, LIB_NAME };

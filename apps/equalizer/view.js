@@ -182,7 +182,7 @@ function draw(r, t, s, a) {
         const cp = s.dspStatus && s.dspStatus.carplay, f = cp && cp.filter;
         panel(44, 92, 760, 330); panel(828, 92, 730, 330);
         text('CARPLAY-EQ', 73, 136, 23, DIM, { spacing: 1 });
-        const phase = !cp ? 'DSP-Dienst 0.3.0 fehlt' : cp.busy ? 'Wird umgeschaltet …' : { active: 'Aktiv', starting: 'Startet …', pending: 'Wartet auf Neustart', error: 'Fehler', off: 'Aus' }[cp.phase] || cp.phase;
+        const phase = !cp ? 'DSP-Dienst 0.3.1 fehlt' : cp.busy ? 'Wird umgeschaltet …' : { active: 'Aktiv', starting: 'Startet …', pending: 'Wartet auf Neustart', error: 'Fehler', off: 'Aus' }[cp.phase] || cp.phase;
         const secs = f && f.rate ? Math.round(f.processed_frames / f.rate) + ' s gefiltert · ' + Math.round(f.bypassed_frames / f.rate) + ' s Bypass' : '--';
         [['Schalter', cp ? cp.enabled ? 'Ein' : 'Aus' : '--'], ['Zustand', phase],
          ['Filter in CarPlay', cp && cp.phase === 'active' ? 'Geladen (PID ' + cp.pid + ')' : 'Nicht geladen'],
@@ -194,9 +194,9 @@ function draw(r, t, s, a) {
         });
         text('SO FUNKTIONIERT ES', 856, 136, 23, DIM, { spacing: 1 });
         const note = cp && (cp.reason || cp.error);
-        (note ? [note] : []).concat(['Der Filter wird nur zur Laufzeit in CarPlay geladen,',
-            'nichts wird dauerhaft im System geändert.', 'Ein/Aus startet CarPlay einmal neu (ca. 10 s).',
-            'DSP EIN, BYPASS und alle Bänder wirken danach sofort.', 'Telefon, Siri und Navi bleiben unberührt; bei einem',
+        (note ? [note] : []).concat(['Wie bei Waze: Beim Start wird der Filter vor CarPlay',
+            'eingebunden und bleibt, bis du ihn ausschaltest.', 'Nur Ein/Aus startet CarPlay einmal neu (ca. 10 s).',
+            'DSP EIN, BYPASS und alle Bänder wirken sofort.', 'Telefon, Siri und Navi bleiben unberührt; bei einem',
             'CarPlay-Absturz schaltet sich der Filter selbst aus.']).slice(0, 7).forEach((v, i) => text(fit(r, v, 672, 21), 856, 176 + i * 34, 21, i === 0 && note ? AMBER : DIM));
         const confirm = s.carplayConfirm && Date.now() - s.carplayConfirm.at < 8000;
         button('carplay-toggle', 44, 435, 360, confirm ? 'Zum Bestätigen tippen' : cp && cp.enabled ? 'CarPlay-EQ ausschalten' : 'CarPlay-EQ einschalten', a.carplayToggle, !!(cp && cp.enabled) || confirm);

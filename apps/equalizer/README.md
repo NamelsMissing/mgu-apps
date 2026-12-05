@@ -1,10 +1,10 @@
-# Equalizer DSP 0.4.0 für iDrive 7
+# Equalizer DSP 0.4.1 für iDrive 7
 
 Parametrischer Equalizer mit 15 frei einstellbaren Bändern (Glocke, Low-Shelf, High-Shelf). Er wirkt auf **CarPlay-Musik** (im Tab CarPlay einschalten), auf verbundene PCM-Apps wie Video Hub und auf den lokalen A/B-Test. Dazu gibt es die BMW-eigenen Klangregler (Bass, Höhen, Balance, Fader) mit automatischer Einrichtung.
 
 ## Installation
 
-Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren und **Equalizer DSP** installieren. Der Store installiert den Dienst **mgu-equalizer-dsp 0.3.0** mit dem CarPlay-Filter. Die Filterkonfiguration gehört dem Hintergrunddienst und bleibt beim Schließen der Oberfläche erhalten. Gespeicherte 7-Band-Einstellungen und -Profile aus 0.3.x werden übernommen und klingen gleich.
+Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren und **Equalizer DSP** installieren. Der Store installiert den Dienst **mgu-equalizer-dsp 0.3.1** mit dem CarPlay-Filter und seinem Startschritt. Die Filterkonfiguration gehört dem Hintergrunddienst und bleibt beim Schließen der Oberfläche erhalten. Gespeicherte 7-Band-Einstellungen und -Profile aus 0.3.x werden übernommen und klingen gleich.
 
 ## CarPlay-EQ
 
@@ -12,7 +12,7 @@ Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren un
 2. Danach wirken **DSP EIN**, **BYPASS EIN**, alle Bänder und Profile sofort auf die CarPlay-Musik, ohne weiteren Neustart.
 3. Der Tab zeigt, ob der Filter geladen ist. Außerdem zeigt er die gefilterte Laufzeit, die Rechenzeit je Audioblock und übernommene Einstellungen.
 
-Der Filter wird nur zur Laufzeit geladen; am CarPlay-System wird nichts dauerhaft verändert. Nach jedem Start aktiviert der Dienst ihn erneut, CarPlay startet dabei einmal kurz neu. Waze on Cluster bleibt aktiv. Stürzt CarPlay mit Filter ab oder läuft es zweimal nach dem Start nicht stabil, schaltet sich der CarPlay-EQ selbst aus und zeigt den Grund an. **CarPlay-EQ ausschalten** stellt das Original sofort wieder her. Telefon, Siri und Navigation sind nicht betroffen. Technik: [DSP-Dienst](../../native/equalizer-dsp/README.md).
+Das funktioniert wie bei Waze on Cluster: Ein kleiner Startschritt bindet den Filter bei jedem Start des Autos ein, **bevor** CarPlay startet. Er bleibt aktiv, bis du ihn ausschaltest, und CarPlay muss dafür nicht neu starten. Nur Ein- und Ausschalten startet CarPlay einmal neu. CarPlay-Programmdateien werden nicht verändert, Waze bleibt aktiv. Stürzt CarPlay mit Filter ab oder läuft es zweimal nach dem Start nicht stabil, schaltet sich der CarPlay-EQ selbst aus und zeigt den Grund an. **CarPlay-EQ ausschalten** stellt das Original sofort wieder her. Telefon, Siri und Navigation sind nicht betroffen. Technik: [DSP-Dienst](../../native/equalizer-dsp/README.md).
 
 ## BMW-A/B-Test mit Night Drive
 

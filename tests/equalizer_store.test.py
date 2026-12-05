@@ -9,8 +9,8 @@ for name in ('equalizer', 'mgu-equalizer-dsp'):
     assert name in entries, name
 app = json.loads((ROOT / 'apps/equalizer/app.json').read_text())
 tool = json.loads((ROOT / 'native/equalizer-dsp/component.json').read_text())
-assert app['version'] == entries['equalizer']['version'] == '0.4.0'
-assert tool['version'] == entries['mgu-equalizer-dsp']['version'] == '0.3.0'
+assert app['version'] == entries['equalizer']['version'] == '0.4.1'
+assert tool['version'] == entries['mgu-equalizer-dsp']['version'] == '0.3.1'
 assert entries['equalizer']['requires']['mgu-equalizer-dsp'] == tool['version']
 assert entries['mgu_video_hub']['version'] == '0.3.0'
 assert entries['mgu_video_hub']['requires']['mgu-equalizer-dsp'] == '0.2.3'
@@ -25,6 +25,11 @@ src = ROOT / 'experiments/carplay_alsa'
 for line in (ROOT / 'native/equalizer-dsp/libmgu_cp_live.sources').read_text().splitlines():
     digest, name = line.split()
     assert hashlib.sha256((src / name).read_bytes()).hexdigest() == digest, 'libmgu_cp_live.so is older than ' + name + ': run native/equalizer-dsp/build_carplay_filter.sh'
+boot = (ROOT / 'native/equalizer-dsp/mgu-equalizer-carplay-boot.service').read_text()
+assert 'Before=carplay.service' in boot and 'After=local-fs.target waze-on-cluster-boot.service' in boot
+assert 'ExecStart=-/usr/bin/node /var/opt/mgu-equalizer-dsp/current/carplay.js prepare' in boot and 'Type=oneshot' in boot
+assert {'unit': 'mgu-equalizer-carplay-boot.service', 'target': 'multi-user.target'} in tool['enable']
+assert any(u['name'] == 'mgu-equalizer-carplay-boot.service' for u in tool['units'])
 server = (ROOT / 'native/equalizer-dsp/server.js').read_text()
 assert '/var/opt/mgu-equalizer-dsp/current/libmgu_cp_live.so' in server
 assert (ROOT / 'kit/runtime/dsp-client.js').is_file()

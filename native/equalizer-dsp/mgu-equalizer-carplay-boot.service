@@ -1,0 +1,19 @@
+[Unit]
+Description=Equalizer DSP: arm the CarPlay live EQ for CarPlay's start (only while it is switched on in the Equalizer app)
+RequiresMountsFor=/var/opt
+# Like waze-on-cluster-boot.service: carplay.service (WantedBy=late.target, after
+# multi-user.target) starts only once this has finished, failed or timed out; it
+# does not require it. After Waze's boot step, so its LD_PRELOAD is kept.
+After=local-fs.target waze-on-cluster-boot.service
+Before=carplay.service
+
+[Service]
+# Writes /run/mgu-equalizer-carplay/carplay.env (or removes it) and exits. It never
+# stops, kills or restarts anything. Boot guard and ld.so preflight: carplay.js.
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/bin/node /var/opt/mgu-equalizer-dsp/current/carplay.js prepare
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

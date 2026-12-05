@@ -1,7 +1,7 @@
 'use strict';
 // CarPlay live EQ switch of the DSP service against a simulated systemd/CarPlay:
 // enable, preflight refusal, rollback when the library does not load, disable,
-// boot re-apply with guard, crash detection and Waze env following.
+// boot step before CarPlay (no restart) with guard, crash detection and Waze env following.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -64,7 +64,7 @@ function world(opts) {
     spawn();   // stock CarPlay is running
     let up = opts.uptime === undefined ? 30 : opts.uptime;
     const make = (extra) => new CarPlay(Object.assign({ dataDir: dirs.data, libPath: dirs.lib, runtimeDir: dirs.run, dropinDir: dirs.dropin,
-        wazeEnv: dirs.waze, procRoot: dirs.proc, exec, kill: (pid) => exec('kill', [String(pid)]), uptime: () => up, settleMs: 0, wazeSettleMs: 0, wazeWaitMs: 50, pollMs: 60000,
+        wazeEnv: dirs.waze, procRoot: dirs.proc, exec, kill: (pid) => exec('kill', [String(pid)]), uptime: () => up, settleMs: 0, pollMs: 60000,
         confirmMs: 0, watch: false, snapshot: '/run/mgu-equalizer-pub/carplay.snapshot' }, extra));
     return { dirs, sys, make, setUptime: (s) => { up = s; }, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
@@ -138,37 +138,74 @@ async function main() {
             assert.strictEqual(w.sys.result, 'success');
         } finally { cp.stop(); w.cleanup(); }
     });
-    await test('boot re-applies an enabled setting, and the guard confirms it after a stable run', async () => {
+    // Simulated head-unit start: /run is empty, the boot step runs, then systemd starts CarPlay.
+    const reboot = async (w) => {
+        fs.rmSync(w.dirs.run, { recursive: true, force: true });
+        for (const pid of fs.readdirSync(w.dirs.proc)) fs.rmSync(path.join(w.dirs.proc, pid), { recursive: true, force: true });
+        w.sys.pid = 0; w.sys.active = 'inactive'; w.sys.calls.length = 0;
+        await w.make().prepare().then((r) => { w.prepared = r; });
+        await w.make().run('systemctl', ['start', 'carplay']);
+    };
+    await test('after a reboot CarPlay starts with the filter, without any restart (Waze pattern)', async () => {
         const w = world(), first = w.make();
         try {
             await first.setEnabled(true); first.stop();
-            // Reboot: /run is empty, stock CarPlay runs again.
-            fs.rmSync(w.dirs.run, { recursive: true, force: true }); fs.rmSync(w.dirs.dropin, { recursive: true, force: true });
-            w.sys.loaded = ['/etc/systemd/system/carplay.service.d/50-waze-on-cluster.conf'];
+            assert(fs.existsSync(dropinOf(w)), 'permanent drop-in stays');
+            await reboot(w);
+            assert.strictEqual(w.prepared, 'armed');
+            assert(envOf(w).indexOf('LD_PRELOAD=' + WAZE + ' ' + w.dirs.lib + '\n') === 0, 'Waze kept');
+            assert(!w.sys.calls.some((c) => c.indexOf('kill') === 0), 'no restart at boot');
+            const maps = fs.readFileSync(path.join(w.dirs.proc, String(w.sys.pid), 'maps'), 'utf8');
+            assert(maps.indexOf('libmgu_cp_live') > 0 && maps.indexOf('libwocpatch') > 0);
             const cp = w.make();
             await cp.boot(); cp.stop();
             assert.strictEqual(cp.status().phase, 'active'); assert.strictEqual(cp.state.bootAttempts, 1);
             await cp.poll();
-            assert.strictEqual(cp.state.bootAttempts, 0, 'confirmed after confirmMs'); assert(cp.state.confirmedAt);
+            assert.strictEqual(cp.state.bootAttempts, 0, 'confirmed after a stable run'); assert(cp.state.confirmedAt);
+            assert(!w.sys.calls.some((c) => c.indexOf('kill') === 0));
         } finally { w.cleanup(); }
     });
-    await test('boot guard switches off after two unconfirmed boots', async () => {
+    await test('switched off: the boot step removes a stale env and CarPlay starts as it ships', async () => {
         const w = world(), cp = w.make();
         try {
-            cp.state.enabled = true; cp.state.bootAttempts = 2; cp.save();
-            const before = w.sys.pid;
-            await cp.boot(); cp.stop();
-            assert.strictEqual(cp.status().enabled, false); assert(/zweimal/.test(cp.status().reason));
-            assert.strictEqual(w.sys.pid, before, 'CarPlay not restarted');
+            await cp.setEnabled(true); await cp.setEnabled(false); cp.stop();
+            fs.mkdirSync(w.dirs.run, { recursive: true }); fs.writeFileSync(path.join(w.dirs.run, 'carplay.env'), 'LD_PRELOAD=x\n');
+            await reboot(w);
+            assert.strictEqual(w.prepared, 'off'); assert.strictEqual(envOf(w), null);
+            assert(fs.readFileSync(path.join(w.dirs.proc, String(w.sys.pid), 'maps'), 'utf8').indexOf('libmgu_cp_live') < 0);
         } finally { w.cleanup(); }
     });
-    await test('late service start does not restart CarPlay on its own', async () => {
-        const w = world({ uptime: 4000 }), cp = w.make();
+    await test('boot guard switches off after two unconfirmed boots, before CarPlay starts', async () => {
+        const w = world(), cp = w.make();
+        try {
+            await cp.setEnabled(true); cp.stop();
+            await reboot(w); assert.strictEqual(w.prepared, 'armed');      // attempt 1, never confirmed
+            await reboot(w); assert.strictEqual(w.prepared, 'armed');      // attempt 2, never confirmed
+            await reboot(w); assert.strictEqual(w.prepared, 'guard');
+            assert.strictEqual(envOf(w), null);
+            const st = w.make().status();
+            assert.strictEqual(st.enabled, false); assert(/zweimal/.test(st.reason));
+            assert(fs.readFileSync(path.join(w.dirs.proc, String(w.sys.pid), 'maps'), 'utf8').indexOf('libmgu_cp_live') < 0);
+        } finally { w.cleanup(); }
+    });
+    await test('a library that no longer loads at boot switches the feature off instead of arming', async () => {
+        const w = world(), cp = w.make();
+        try {
+            await cp.setEnabled(true); cp.stop();
+            w.sys.preflight = 'ERROR: ld.so: object cannot be preloaded';
+            await reboot(w);
+            assert.strictEqual(w.prepared, 'preflight'); assert.strictEqual(envOf(w), null);
+            assert.strictEqual(w.make().status().enabled, false);
+        } finally { w.cleanup(); }
+    });
+    await test('CarPlay running without the filter is reported, never restarted by the service', async () => {
+        const w = world(), cp = w.make();
         try {
             cp.state.enabled = true; cp.save();
             const before = w.sys.pid;
             await cp.boot(); cp.stop();
             assert.strictEqual(cp.status().phase, 'pending'); assert.strictEqual(w.sys.pid, before);
+            assert(!w.sys.calls.some((c) => c.indexOf('kill') === 0));
             const st = await cp.activateNow();
             assert.strictEqual(st.phase, 'active');
         } finally { w.cleanup(); }
@@ -220,7 +257,7 @@ async function main() {
             const s = new Service({ runtime: path.join(root, 'run'), stateFile: path.join(root, 'settings.json'),
                 carplay: { libPath: path.join(root, 'none.so'), runtimeDir: path.join(root, 'cp'), dropinDir: path.join(root, 'd'), watch: false } });
             const st = s.status();
-            assert.strictEqual(st.version, '0.3.0'); assert.strictEqual(st.revision, 5);
+            assert.strictEqual(st.version, '0.3.1'); assert.strictEqual(st.revision, 5);
             assert.strictEqual(st.config.bands.length, 15); assert(st.config.bands.some((b) => b.frequencyHz === 100 && b.gainDb === 6.5));
             assert.strictEqual(st.maxBands, 16); assert.deepStrictEqual(st.bandTypes, ['peak', 'lowshelf', 'highshelf']);
             assert.strictEqual(st.carplay.enabled, false); assert.strictEqual(st.carplay.libraryPresent, false);

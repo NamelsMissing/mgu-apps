@@ -1,7 +1,7 @@
 {
   "id": "mgu-equalizer-dsp",
   "kind": "tool",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "title": "Equalizer PCM DSP",
   "description": "Parametric PCM equalizer (15 bands, peaking and shelving) for connected audio apps and, when switched on in the Equalizer app, for CarPlay music via a runtime-only CarPlay filter",
   "mguHmi": [
@@ -45,11 +45,19 @@
     {
       "name": "mgu-equalizer-dsp.service",
       "from": "mgu-equalizer-dsp.service"
+    },
+    {
+      "name": "mgu-equalizer-carplay-boot.service",
+      "from": "mgu-equalizer-carplay-boot.service"
     }
   ],
   "enable": [
     {
       "unit": "mgu-equalizer-dsp.service",
+      "target": "multi-user.target"
+    },
+    {
+      "unit": "mgu-equalizer-carplay-boot.service",
       "target": "multi-user.target"
     }
   ],
