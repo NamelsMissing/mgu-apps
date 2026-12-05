@@ -80,13 +80,21 @@ static unsigned g_bridge_interval_ms;
 static int g_have_desired, g_desired_dirty, g_fading_out, g_applied_valid;
 static uint32_t g_applied_revision;
 
+/* alsa-lib exports the hw_params getters twice: ALSA_0.9 (old API, returns the
+ * value) and ALSA_0.9.0rc4 (stores it, returns 0). On the MGU (glibc 2.27) a plain
+ * dlsym() returned the old one, so every getter "failed" (probe log 2026-12-05).
+ * Ask for the new ABI explicitly; fall back for unversioned test doubles. */
+static void *hw_getter(const char *name) {
+    void *f = dlvsym(RTLD_NEXT, name, "ALSA_0.9.0rc4");
+    return f ? f : dlsym(RTLD_NEXT, name);
+}
 static void resolve_symbols(void) {
     *(void **)(&g_open) = dlsym(RTLD_NEXT, "snd_pcm_open");
     *(void **)(&g_params) = dlsym(RTLD_NEXT, "snd_pcm_hw_params");
-    *(void **)(&g_format_get) = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_format");
-    *(void **)(&g_channels_get) = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_channels");
-    *(void **)(&g_rate_get) = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_rate");
-    *(void **)(&g_access_get) = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_access");
+    *(void **)(&g_format_get) = hw_getter("snd_pcm_hw_params_get_format");
+    *(void **)(&g_channels_get) = hw_getter("snd_pcm_hw_params_get_channels");
+    *(void **)(&g_rate_get) = hw_getter("snd_pcm_hw_params_get_rate");
+    *(void **)(&g_access_get) = hw_getter("snd_pcm_hw_params_get_access");
     *(void **)(&g_write) = dlsym(RTLD_NEXT, "snd_pcm_writei");
     *(void **)(&g_mmap_write) = dlsym(RTLD_NEXT, "snd_pcm_mmap_writei");
     *(void **)(&g_close) = dlsym(RTLD_NEXT, "snd_pcm_close");

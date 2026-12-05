@@ -63,6 +63,23 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_probe test_carplay_format
 LD_PRELOAD=./build/libmgu_cp_probe.so ./build/test_cp_probe build/probe.log
 ```
 
+### In-car measurement 2026-12-05 (probe v1, G21, wireless CarPlay)
+
+Third attempt with the ABI-fixed probe: preflight clean, SIGKILL restart path, no head unit restart, clean rollback. Music, navigation prompt, Siri and a call were played; log kept on the car at `/var/opt/mgu-cp-probe/probe-20261205.log`.
+
+| PCM (all `smartx:`) | Direction | Use (observed) | Frames per `writei` | Derived rate |
+|---|---|---|---|---|
+| `CarPlayMain_CF_48_STEREO` | playback | music / main audio | 1024 | 48 kHz (469 calls per 10 s = 48.0 k frames/s) |
+| `CarPlayAlternate_CF_24_MONO` | playback | prompts / Siri over music | 256 | 24 kHz by name |
+| `CarPlayMain_Mono_CF_24_MONO` | playback | call / Siri downlink | 256 | 24 kHz by name |
+| `CarPlaySink_CF_24_MONO` | capture | microphone | (reads, not counted) | 24 kHz by name |
+
+- Access: only `snd_pcm_writei` (RW interleaved); `snd_pcm_mmap_writei` never called. No short writes, no errors.
+- One writer thread per handle (`foreign_tid_writes=0`); a new thread per open. Largest gap between music writes 38 ms (period 21.3 ms).
+- The music PCM is reopened on every source change; the interposer already re-arms on open.
+- **Bug found:** all hw_params getters reported failure. alsa-lib exports them as old `ALSA_0.9` (returns the value) and new `ALSA_0.9.0rc4`; on glibc 2.27 a plain `dlsym(RTLD_NEXT, …)` returned the old ABI. The live filter had the same lookup and would therefore never have armed (fail-safe bypass). Fixed: getters are resolved with `dlvsym(…, "ALSA_0.9.0rc4")` in the probe (v2, also logs `getter_rc`), the live filter and `alsa_route_probe.c`; CI rejects unversioned lookups.
+- Still unknown: the sample format of the music PCM (S16 vs. S24/S32). Probe v2 will report it.
+
 ### Field note 2026-12-01, second attempt: glibc symbol binding
 
 The SIGKILL + `systemctl start` path worked (no `OnFailure`), but the new carplay process died at startup: `relocation error: libmgu_cp_probe.so: symbol dlsym version GLIBC_2.2.5 not defined in file libc.so.6 with link time reference`. The `.symver` pins fixed the version but not the file: linked on glibc 2.39, `dlsym`/`pthread_*` are recorded against `libc.so.6`, while glibc 2.27 has them in `libdl.so.2`/`libpthread.so.0`. The unit failed with `exit-code`, `mediaddpserver` was killed, and the MGU restarted again. Waze on Cluster's recovery counted two patched crashes and turned its in-memory CarPlay patch off (its *Patch* button applies it again). Fixed with the `mgu_abi/` link stubs and checker; the live filter had the same problem plus `fstat@GLIBC_2.33` and `pow@GLIBC_2.29` and is fixed too.

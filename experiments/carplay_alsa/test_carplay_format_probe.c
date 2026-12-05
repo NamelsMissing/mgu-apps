@@ -47,10 +47,10 @@ int main(int argc, char **argv) {
     assert(snd_pcm_mmap_writei(alt, in, 240) == 240);
     mgu_cp_probe_flush();
     slurp(argv[1]);
-    assert(strstr(logbuf, "probe version=1"));
+    assert(strstr(logbuf, "probe version=2"));
     assert(strstr(logbuf, "open slot=0 name=smartx:CarPlayMain_CF_48_STEREO stream=playback"));
-    assert(strstr(logbuf, "hw_params slot=0 name=smartx:CarPlayMain_CF_48_STEREO rc=0 format=2 channels=2 rate=44100 access=3"));
-    assert(strstr(logbuf, "hw_params slot=1 name=smartx:CarPlayAlternate_CF_24_MONO rc=0 format=2 channels=1 rate=24000 access=0"));
+    assert(strstr(logbuf, "hw_params slot=0 name=smartx:CarPlayMain_CF_48_STEREO rc=0 getter_rc=0 format=2 channels=2 rate=44100 access=3"));
+    assert(strstr(logbuf, "hw_params slot=1 name=smartx:CarPlayAlternate_CF_24_MONO rc=0 getter_rc=0 format=2 channels=1 rate=24000 access=0"));
     assert(strstr(logbuf, "writei=52/") && strstr(logbuf, "frames_per_call=441..1024") && strstr(logbuf, "short=1"));
     assert(strstr(logbuf, "mmap_writei=1/240fr"));
     assert(snd_pcm_close(main_pcm) == 0);

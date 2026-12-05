@@ -69,6 +69,8 @@ jobs:
           ! grep -q 'LD_PRELOAD' apps/equalizer/main.js
           ! grep -rq 'MGU_CP_LIVE_SNAPSHOT' native apps
           ! grep -rq 'libmgu_cp_probe' native apps
+          # hw_params getters must be resolved by version (ALSA_0.9.0rc4); plain dlsym hit the old ABI on the MGU
+          ! grep -n 'dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_' experiments/carplay_alsa/*.c
   tsan:
     runs-on: ubuntu-latest
     steps:

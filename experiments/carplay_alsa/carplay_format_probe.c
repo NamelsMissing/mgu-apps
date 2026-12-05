@@ -33,7 +33,7 @@
 #include <unistd.h>
 
 
-#define PROBE_VERSION 1
+#define PROBE_VERSION 2
 #define SLOTS 16
 #define NAME_MAX_LEN 64
 #define LOG_CAP (512 * 1024)
@@ -61,7 +61,7 @@ typedef struct {
     char name[NAME_MAX_LEN];
     int stream, mode;
     _Atomic(int) open_logged, hw_dirty;
-    int hw_rc, format, access;
+    int hw_rc, format, access, getter_rc;
     unsigned channels, rate;
     long period, buffer;
     _Atomic(uint64_t) writei_calls, writei_frames, mmap_calls, mmap_frames;
@@ -88,15 +88,23 @@ static CloseFn r_close;
 static char g_log_path[256];
 static long g_log_bytes;
 
+/* alsa-lib exports the hw_params getters twice: ALSA_0.9 (old API, returns the
+ * value) and ALSA_0.9.0rc4 (stores it, returns 0). On the MGU (glibc 2.27) a plain
+ * dlsym() returned the old one, so every getter "failed" (probe log 2026-12-05).
+ * Ask for the new ABI explicitly; fall back for unversioned test doubles. */
+static void *hw_getter(const char *name) {
+    void *f = dlvsym(RTLD_NEXT, name, "ALSA_0.9.0rc4");
+    return f ? f : dlsym(RTLD_NEXT, name);
+}
 static void resolve(void) {
     *(void **)&r_open = dlsym(RTLD_NEXT, "snd_pcm_open");
     *(void **)&r_params = dlsym(RTLD_NEXT, "snd_pcm_hw_params");
-    *(void **)&r_get_format = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_format");
-    *(void **)&r_get_access = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_access");
-    *(void **)&r_get_channels = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_channels");
-    *(void **)&r_get_rate = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_rate");
-    *(void **)&r_get_period = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_period_size");
-    *(void **)&r_get_buffer = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_buffer_size");
+    *(void **)&r_get_format = hw_getter("snd_pcm_hw_params_get_format");
+    *(void **)&r_get_access = hw_getter("snd_pcm_hw_params_get_access");
+    *(void **)&r_get_channels = hw_getter("snd_pcm_hw_params_get_channels");
+    *(void **)&r_get_rate = hw_getter("snd_pcm_hw_params_get_rate");
+    *(void **)&r_get_period = hw_getter("snd_pcm_hw_params_get_period_size");
+    *(void **)&r_get_buffer = hw_getter("snd_pcm_hw_params_get_buffer_size");
     *(void **)&r_writei = dlsym(RTLD_NEXT, "snd_pcm_writei");
     *(void **)&r_mmap_writei = dlsym(RTLD_NEXT, "snd_pcm_mmap_writei");
     *(void **)&r_close = dlsym(RTLD_NEXT, "snd_pcm_close");
@@ -155,8 +163,8 @@ static void logger_tick(int stats) {
                       s->stream == 0 ? "playback" : "capture", (unsigned)s->mode);
         if (atomic_exchange(&s->hw_dirty, 0)) {
             pthread_mutex_lock(&g_open_lock);
-            logf_line("hw_params slot=%d name=%s rc=%d format=%d channels=%u rate=%u access=%d period=%ld buffer=%ld\n",
-                      i, s->name, s->hw_rc, s->format, s->channels, s->rate, s->access, s->period, s->buffer);
+            logf_line("hw_params slot=%d name=%s rc=%d getter_rc=%d format=%d channels=%u rate=%u access=%d period=%ld buffer=%ld\n",
+                      i, s->name, s->hw_rc, s->getter_rc, s->format, s->channels, s->rate, s->access, s->period, s->buffer);
             pthread_mutex_unlock(&g_open_lock);
         }
         if (st == CLOSING) {
@@ -239,6 +247,8 @@ int snd_pcm_hw_params(snd_pcm_t *pcm, snd_pcm_hw_params_t *params) {
     if (s) {
         int f = -1, a = -1, dir = 0; unsigned ch = 0, rate = 0; snd_pcm_uframes_t per = 0, buf = 0;
         s->hw_rc = rc;
+        s->getter_rc = (rc == 0 && params && r_get_format) ? r_get_format(params, &f) : -999;
+        f = -1;
         s->format = (rc == 0 && params && r_get_format && !r_get_format(params, &f)) ? f : -1;
         s->access = (rc == 0 && params && r_get_access && !r_get_access(params, &a)) ? a : -1;
         s->channels = (rc == 0 && params && r_get_channels && !r_get_channels(params, &ch)) ? ch : 0;

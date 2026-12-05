@@ -36,6 +36,11 @@ static _Atomic(unsigned) g_rate;
 static _Atomic(uint64_t) g_writei_calls;
 static _Atomic(uint64_t) g_mmap_writei_calls;
 
+/* Versioned lookup: plain dlsym returned alsa-lib's old ALSA_0.9 getters on the MGU. */
+static void *hw_getter(const char *name) {
+    void *f = dlvsym(RTLD_NEXT, name, "ALSA_0.9.0rc4");
+    return f ? f : dlsym(RTLD_NEXT, name);
+}
 static int is_target(const snd_pcm_t *pcm)
 {
     return pcm && atomic_load_explicit(&g_pcm, memory_order_acquire) == (uintptr_t)pcm;
@@ -85,9 +90,9 @@ int snd_pcm_hw_params(snd_pcm_t *pcm, snd_pcm_hw_params_t *params)
     GetFormatFn get_format;
     GetChannelsFn get_channels;
     GetRateFn get_rate;
-    *(void **)(&get_format) = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_format");
-    *(void **)(&get_channels) = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_channels");
-    *(void **)(&get_rate) = dlsym(RTLD_NEXT, "snd_pcm_hw_params_get_rate");
+    *(void **)(&get_format) = hw_getter("snd_pcm_hw_params_get_format");
+    *(void **)(&get_channels) = hw_getter("snd_pcm_hw_params_get_channels");
+    *(void **)(&get_rate) = hw_getter("snd_pcm_hw_params_get_rate");
 
     int format = -1;
     unsigned channels = 0;
