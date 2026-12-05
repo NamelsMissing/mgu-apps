@@ -179,11 +179,12 @@ function makeUi(G) {
     }
     function drawSetup(cv, t, vm, a) {
         card(cv, EDGE, TOP, W - 2 * EDGE, FOOT_Y + FOOT_H - TOP);
-        const c = vm.cfg, OUT = { phone: 'Phone', overlay: 'Head unit overlay (test)', interrupt: 'Head unit interrupt (test)', car: 'Head unit (PCM)', both: 'Phone + head unit' };
+        const c = vm.cfg, OUT = { phone: 'Phone', carplay: 'Head unit via CarPlay', overlay: 'Head unit overlay (test)', interrupt: 'Head unit interrupt (test)', car: 'Head unit (PCM)', both: 'Phone + head unit' };
         const R = (i) => TOP + 46 + i * 58;
         setRow(cv, t, R(0), 'Character', c.character === 'detailed' ? 'Detailed' : 'Subtle (factory ASD)',
             c.character === 'detailed' ? 'Full exhaust sound with crackle and rasp' : 'Low engine orders only, underneath, grows with load', 'Change', a.nextCharacter, 'S_CHAR');
         setRow(cv, t, R(1), 'Sound output', OUT[vm.output || c.output] || c.output,
+            (vm.output || c.output) === 'carplay' ? 'Mixed into CarPlay music - needs CarPlay on in the Equalizer app' :
             (vm.output || c.output) === 'overlay' ? 'BMW overlay channel - silent while CarPlay plays music' :
             (vm.output || c.output) === 'interrupt' ? 'BMW announcement channel - test over CarPlay, may lower the music' :
             vm.huAvailable ? 'Head unit via ' + vm.huBackend + ' (only while no music plays there)' : 'Phone, or head unit overlay (test)', 'Change', a.nextOutput, 'S_OUT');

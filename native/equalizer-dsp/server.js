@@ -5,7 +5,8 @@ const net = require('net');
 const Core = require('./core');
 const Snapshot = require('./snapshot');
 const { CarPlay } = require('./carplay');
-const VERSION = '0.3.2';
+const Mix = require('./mix');
+const VERSION = '0.4.0';
 function mkdir(dir) { if (!fs.existsSync(dir)) fs.mkdirSync(dir, 0o770); }
 class Service {
     constructor(opts) {
@@ -16,8 +17,10 @@ class Service {
         this.publicRuntime = opts.publicRuntime || '';
         this.snapshot = { file: path.join(this.runtime, Snapshot.FILE_NAME), layout: Snapshot.LAYOUT, revision: null, error: '',
             publicFile: this.publicRuntime ? path.join(this.publicRuntime, Snapshot.FILE_NAME) : '', publicError: '' };
+        // Engine mix ring (Active Sound): world-readable like the snapshot, filled from mix.sock
+        this.mix = new Mix.MixServer(new Mix.MixRing(this.publicRuntime || this.runtime));
         this.carplay = opts.carplay === false ? null : new CarPlay(Object.assign({ dataDir: path.dirname(this.stateFile),
-            snapshot: this.snapshot.publicFile || path.join(this.runtime, Snapshot.FILE_NAME),
+            snapshot: this.snapshot.publicFile || path.join(this.runtime, Snapshot.FILE_NAME), mixRing: this.mix.ring.file,
             log: (m) => console.log(m) }, opts.carplay || {}));
         for (const f of [this.stateFile, this.stateFile + '.bak']) {
             try {
@@ -35,7 +38,7 @@ class Service {
             routing: this.carplay && this.carplay.phase === 'active' ? 'pcm-clients+carplay' : 'explicit-pcm-clients',
             stockCarPlayRouted: !!(this.carplay && this.carplay.phase === 'active'), stockRadioRouted: false,
             maxBands: Core.MAX_BANDS, bandTypes: Core.TYPES.slice(),
-            carplay: this.carplay ? this.carplay.status() : null,
+            carplay: this.carplay ? this.carplay.status() : null, mix: this.mix.status(),
             effectivePreampDb: Core.headroom(this.config), formats: ['s16le'], sampleRates: [44100, 48000, 88200, 96000],
             nativeSnapshot: Object.assign({}, this.snapshot) };
     }
@@ -140,20 +143,22 @@ class Service {
     async start() {
         mkdir(this.runtime); this.publishSnapshot();
         this.controlServer = net.createServer((s) => this.control(s)); this.pcmServer = net.createServer((s) => this.pcm(s));
+        this.mixServer = net.createServer((s) => { this.track(s); this.mix.handle(s); });
         const listen = (server, name) => new Promise((resolve, reject) => {
             server.once('error', reject); server.listen(path.join(this.runtime, name), () => {
                 fs.chmodSync(path.join(this.runtime, name), 0o660); server.removeListener('error', reject); resolve();
             });
         });
         await listen(this.controlServer, 'control.sock');
-        try { await listen(this.pcmServer, 'pcm.sock'); } catch (e) { await this.stop(); throw e; }
+        try { await listen(this.pcmServer, 'pcm.sock'); await listen(this.mixServer, 'mix.sock'); } catch (e) { await this.stop(); throw e; }
         if (this.carplay) this.carplay.boot().catch((e) => console.error('CarPlay EQ: ' + (e.message || e)));
         return this;
     }
     async stop() {
         if (this.carplay) this.carplay.stop();
         for (const s of this.sockets) s.destroy();
-        for (const server of [this.controlServer, this.pcmServer]) if (server && server.listening) await new Promise((resolve) => server.close(resolve));
+        this.mix.ring.close();
+        for (const server of [this.controlServer, this.pcmServer, this.mixServer]) if (server && server.listening) await new Promise((resolve) => server.close(resolve));
     }
 }
 if (require.main === module) {
@@ -162,7 +167,7 @@ if (require.main === module) {
         stateFile: process.env.MGU_DSP_STATE || '/var/opt/mgu-equalizer-dsp/data/settings.json',
         publicRuntime: process.env.MGU_DSP_PUBLIC || '/run/mgu-equalizer-pub',
         carplay: { libPath: process.env.MGU_DSP_CARPLAY_LIB || '/var/opt/mgu-equalizer-dsp/current/libmgu_cp_live.so' } });
-    s.start().then(() => console.log('MGU Equalizer DSP ' + VERSION + ': PCM clients; CarPlay live EQ ' + (s.carplay.state.enabled ? 'on' : 'off')), (e) => { console.error(e.message); process.exit(1); });
+    s.start().then(() => console.log('MGU Equalizer DSP ' + VERSION + ': PCM clients, engine mix; CarPlay live EQ ' + (s.carplay.state.enabled ? 'on' : 'off')), (e) => { console.error(e.message); process.exit(1); });
     for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => s.stop().then(() => process.exit(0)));
 }
 module.exports = { Service };

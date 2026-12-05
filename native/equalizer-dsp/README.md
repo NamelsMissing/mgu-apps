@@ -1,4 +1,4 @@
-# Equalizer PCM DSP 0.3.2
+# Equalizer PCM DSP 0.4.0
 
 Gemeinsamer Hintergrunddienst für den Equalizer. Er filtert angeschlossene PCM-Audioquellen (Video Hub, Testmusik) und, wenn der Nutzer es in der Equalizer-App einschaltet, die **CarPlay-Musik**. Die Standardeinstellung ist Bypass, der CarPlay-EQ ist standardmäßig aus.
 
@@ -24,6 +24,7 @@ Die Unit läuft unter Root mit Gruppe `12202` (OAP-App-Gruppe). Es gibt nur loka
 | Socket | Protokoll |
 | --- | --- |
 | `control.sock` | Eine JSON-Zeile, Antwort `{ok,data}` bzw. `{ok:false,error}`. Operationen: `status`; `set` mit vollständigem `config` und `expectedRevision`; `carplay` mit `action: status \| enable \| disable \| activate` |
+| `mix.sock` | Motorsound von Active Sound (seit 0.4.0): JSON-Zeile `{protocol:1,format:"s16le",sampleRate:48000,channels:2,source,gain?}`, Antwort `{ok,protocol,capacity,rate}`. Danach je Block 4 Byte LE-Länge plus PCM, ohne Antwort. Es gibt nur einen Schreiber; ein neuer ersetzt den alten |
 | `pcm.sock` | JSON-Zeile `{protocol:1,format:"s16le",sampleRate:44100,channels:2,source:"app-name"}`, dann JSON-Bestätigung. Danach je Block 4 Byte LE-Länge plus PCM-Daten; die Antwort kommt im selben Blockformat |
 
 ### Nativer Snapshot (Layout 2)
@@ -33,6 +34,18 @@ Nach dem Start und nach jedem `set` schreibt der Dienst die aktive Konfiguration
 - öffentlich lesbar: `/run/mgu-equalizer-pub`, Modus 0644. Diese Kopie braucht der CarPlay-Prozess (`cia_13002`), weil er nicht in Gruppe 12202 ist.
 
 Format: Layout 2 mit 556 Byte. Es enthält Magic `MGEQSNP1`, Bandanzahl, je Band Frequenz/Gain/Q/Typ und CRC-32; Details stehen in `snapshot.js`. Layout 1 (204 Byte, 7 Glocken) wird weiterhin gelesen. Ein Filter von 0.2.x lehnt Layout 2 ab und reicht den Ton dann unverändert durch.
+
+### Motor-Mix in die CarPlay-Musik (seit 0.4.0, `mix.js`, `mix_ring.c`)
+
+- `mix.sock` schreibt den Strom von Active Sound in den Ring `/run/mgu-equalizer-pub/engine-mix.ring` (0644, 16384 Frames = 341 ms). Layout siehe `experiments/carplay_alsa/mix_ring.h`:
+  - Magic `MGASDRG1`, Rate, Kanäle, Kapazität, Gain Q15;
+  - Schreibposition A, Heartbeat (`CLOCK_MONOTONIC` ms), Schreibposition B;
+  - ab Byte 4096 die Samples.
+- Ein Neustart des Dienstes verwendet die Datei weiter (gleiche Inode), damit die Abbildung im CarPlay-Prozess gültig bleibt.
+- Die Env-Datei für CarPlay enthält zusätzlich `MGU_CP_LIVE_MIX=<Ring>`. Der Bridge-Thread des Filters bildet den Ring nur lesend ab (`fstat` per Syscall wegen glibc 2.27). Der Audio-Thread liest 64 ms hinter der Schreibposition, addiert nach dem EQ mit Sättigung und blendet über einen Block ein bzw. aus.
+- Ein Ring ohne frischen Heartbeat (> 400 ms) oder mit Gain 0 bleibt stumm. Bei ausgeschaltetem EQ und stummem Ring wird bitgenau durchgereicht.
+- Nur S16LE Stereo mit der Rate des Rings (48 kHz) wird gemischt. Telefon, Siri und Navi bleiben unberührt.
+- Statusdatei: `mix_state` (0 kein Ring, 1 abgebildet, 2 mischt), `mix_frames`, `mix_resyncs`, `mix_underruns`.
 
 ### CarPlay-EQ (`carplay.js`)
 
@@ -74,6 +87,7 @@ Listet Audio-Gerätenamen, relevante Prozesse, ALSA-Konfigurationen und Audiobib
 node tests/equalizer_dsp.test.js          # 15 Bänder, Shelves, Headroom, Übernahme 0.2.x, Sockets
 node tests/equalizer_snapshot.test.js     # Layout 2, Layout 1 lesbar
 node tests/equalizer_carplay.test.js      # CarPlay-Schalter gegen simuliertes systemd/CarPlay
+node tests/equalizer_mix.test.js          # Motor-Mix: Ring-Layout, mix.sock, Env-Eintrag
 node tests/equalizer_client_math.test.js  # App und Dienst rechnen identisch
 node tests/equalizer_video_pipe.test.js
 node tests/equalizer_node8_smoke.js

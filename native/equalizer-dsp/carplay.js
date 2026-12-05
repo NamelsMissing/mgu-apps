@@ -134,7 +134,8 @@ class CarPlay {
         if (!fs.existsSync(this.o.runtimeDir)) fs.mkdirSync(this.o.runtimeDir, 0o755);
         const text = 'LD_PRELOAD=' + this.desiredPreload(unit) + '\n'
             + 'MGU_CP_LIVE_SNAPSHOT=' + this.o.snapshot + '\n'
-            + 'MGU_CP_LIVE_STATUS=/tmp/' + this.o.statusName + '\n';
+            + 'MGU_CP_LIVE_STATUS=/tmp/' + this.o.statusName + '\n'
+            + (this.o.mixRing ? 'MGU_CP_LIVE_MIX=' + this.o.mixRing + '\n' : '');
         if (readText(this.envFile()) === text) return false;
         const tmp = this.envFile() + '.tmp';
         fs.writeFileSync(tmp, text, { mode: 0o644 }); fs.chmodSync(tmp, 0o644); fs.renameSync(tmp, this.envFile());

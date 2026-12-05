@@ -4,6 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
@@ -292,6 +293,7 @@ function fakeAm(opts) {
     };
     return st;
 }
+function repoEntry(id) { return JSON.parse(fs.readFileSync(path.join(__dirname, '../mgu-repo.json'), 'utf8')).components.find((c) => c.id === id); }
 (async () => {
     assert.strictEqual(endpoint('CarLifeMedia'), 'plug:smartx:CarLifeMedia_CF_48_STEREO');
     // discovery is read only and names the usable candidate
@@ -580,6 +582,47 @@ function fakeOverlayCar(opts) {
     assert.deepStrictEqual(rows, ['iifname "wlan_bridge" tcp dport 18890 accept comment "mgu-phone-bridge" # handle 1'], 'other tools untouched');
     const comp = JSON.parse(fs.readFileSync(NET + '/component.json', 'utf8'));
     assert.strictEqual(comp.id, 'mgu-sound-net');
+
+    /* ---------- CarPlay mix: app -> DSP service mix.sock -> ring the CarPlay filter reads ---------- */
+    {
+        const { CarPlayMix, LEAD_MS } = require(APP + '/carplay_mix');
+        const Mix = require(path.join(__dirname, '../native/equalizer-dsp/mix'));
+        const run = fs.mkdtempSync(path.join(os.tmpdir(), 'as-mix-'));
+        const server = new Mix.MixServer(new Mix.MixRing(run, { capacity: 16384 }));
+        const srv = net.createServer((s) => server.handle(s));
+        await new Promise((r) => srv.listen(path.join(run, 'mix.sock'), r));
+        const synth2 = new EngineSynth(48000, E.get('diesel6'), 5);
+        synth2.set(1500, 0.5, true, 1);
+        let status = { carplay: { enabled: true, filter: { mix_state: 1, mix_frames: 0 } } };
+        const states = [];
+        const mix = new CarPlayMix((n) => synth2.renderS16(n), { runtime: run, request: () => Promise.resolve(status), onState: (st) => states.push(st.detail) });
+        mix.start();
+        const t0 = Date.now();
+        await new Promise((r) => setTimeout(r, 500));
+        const wall = (Date.now() - t0) / 1000, got = server.ring.wp / 48000;
+        assert.ok(got > 0.25 && got < wall + LEAD_MS / 1000 + 0.05, 'paced like the clock: ' + got.toFixed(2) + ' s in ' + wall.toFixed(2) + ' s');
+        assert.strictEqual(server.status().source, 'active_sound');
+        const ring = fs.readFileSync(path.join(run, Mix.FILE_NAME));
+        let energy = 0; for (let i = 0; i < 4800 * 2; i++) energy += Math.abs(ring.readInt16LE(Mix.HEADER + i * 2));
+        assert.ok(energy > 0, 'engine samples in the ring');
+        assert.ok(states.indexOf('waiting for CarPlay music') >= 0, states.join(' | '));
+        status = { carplay: { enabled: true, filter: { mix_state: 2, mix_frames: 96000 } } };
+        mix.checkHook(mix.run); await new Promise((r) => setImmediate(r));
+        assert.strictEqual(mix.detail, 'mixing into CarPlay music');
+        status = { carplay: { enabled: false, filter: null } };
+        mix.checkHook(mix.run); await new Promise((r) => setImmediate(r));
+        assert.ok(/Equalizer app/.test(mix.detail), mix.detail);
+        await mix.stop();
+        await new Promise((r) => setTimeout(r, 50));
+        assert.strictEqual(server.status().active, false, 'stopping closes the stream (the filter fades out on the stale heartbeat)');
+        // no DSP service: a clear error
+        const lonely = new CarPlayMix(() => Buffer.alloc(0), { runtime: path.join(run, 'none') });
+        lonely.start(); await new Promise((r) => setTimeout(r, 50));
+        assert.ok(lonely.status === 'error' && /0\.4\.0/.test(lonely.detail), lonely.detail);
+        srv.close(); server.ring.close();
+        const dsp = repoEntry('mgu-equalizer-dsp');
+        assert.ok(dsp && dsp.version === '0.4.0' && repoEntry('active_sound').requires['mgu-equalizer-dsp'] === dsp.version);
+    }
 
     /* ---------- manifest, store, Node 8 syntax ---------- */
     const app = JSON.parse(fs.readFileSync(APP + '/app.json', 'utf8'));

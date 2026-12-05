@@ -277,7 +277,7 @@ async function main() {
             const s = new Service({ runtime: path.join(root, 'run'), stateFile: path.join(root, 'settings.json'),
                 carplay: { libPath: path.join(root, 'none.so'), runtimeDir: path.join(root, 'cp'), dropinDir: path.join(root, 'd'), watch: false } });
             const st = s.status();
-            assert.strictEqual(st.version, '0.3.2'); assert.strictEqual(st.revision, 5);
+            assert.strictEqual(st.version, '0.4.0'); assert.strictEqual(st.revision, 5);
             assert.strictEqual(st.config.bands.length, 15); assert(st.config.bands.some((b) => b.frequencyHz === 100 && b.gainDb === 6.5));
             assert.strictEqual(st.maxBands, 16); assert.deepStrictEqual(st.bandTypes, ['peak', 'lowshelf', 'highshelf']);
             assert.strictEqual(st.carplay.enabled, false); assert.strictEqual(st.carplay.libraryPresent, false);

@@ -29,11 +29,14 @@ jobs:
           sh mgu_abi/build.sh build/mgu_abi
           MGU_LIBS="-Wl,--no-as-needed build/mgu_abi/libdl.so.2 build/mgu_abi/libpthread.so.0 build/mgu_abi/libm.so.6"
           cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libfakealsa_live.so fake_alsa_live.c -lm
-          cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libmgu_cp_live.so carplay_live_filter.c eq_dsp.c eq_snapshot.c $MGU_LIBS
+          cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libmgu_cp_live.so carplay_live_filter.c eq_dsp.c eq_snapshot.c mix_ring.c $MGU_LIBS
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_live test_carplay_live.c \
             -Lbuild -lfakealsa_live -lmgu_cp_live -lm -pthread -Wl,-rpath,'$ORIGIN'
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_bridge test_carplay_bridge.c \
             -Lbuild -lfakealsa_live -lmgu_cp_live -lm -pthread -Wl,-rpath,'$ORIGIN'
+          cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_cp_mix test_carplay_mix.c \
+            -Lbuild -lfakealsa_live -lmgu_cp_live -lm -pthread -Wl,-rpath,'$ORIGIN'
+          cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_mix_ring test_mix_ring.c mix_ring.c
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_eq_dsp test_eq_dsp.c eq_dsp.c -lm
           cc -std=c11 -O2 -Wall -Wextra -Werror -o build/test_eq_snapshot test_eq_snapshot.c eq_snapshot.c eq_dsp.c -lm
           cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -o build/libmgu_cp_probe.so carplay_format_probe.c $MGU_LIBS
@@ -56,7 +59,9 @@ jobs:
         run: |
           cd experiments/carplay_alsa
           ./build/test_eq_dsp
+          ./build/test_mix_ring
           LD_PRELOAD=./build/libmgu_cp_live.so ./build/test_cp_live
+          LD_PRELOAD=./build/libmgu_cp_live.so ./build/test_cp_mix "$RUNNER_TEMP"
       - name: Snapshot format shared with the Node DSP service
         run: |
           mkdir -p experiments/carplay_alsa/build/fixtures
@@ -74,6 +79,7 @@ jobs:
           cd ../../experiments/carplay_alsa
           LD_PRELOAD=../../native/equalizer-dsp/libmgu_cp_live.so ./build/test_cp_live
           LD_PRELOAD=../../native/equalizer-dsp/libmgu_cp_live.so ./build/test_cp_bridge "$RUNNER_TEMP"
+          LD_PRELOAD=../../native/equalizer-dsp/libmgu_cp_live.so ./build/test_cp_mix "$RUNNER_TEMP"
       - name: Vehicle isolation
         run: |
           # The app never touches CarPlay itself; only the root DSP service (carplay.js) does.
@@ -96,7 +102,7 @@ jobs:
           mkdir -p tsan
           F="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=thread"
           cc $F -fPIC -shared -o tsan/libfakealsa_live.so fake_alsa_live.c -lm
-          cc $F -fPIC -shared -o tsan/libmgu_cp_live.so carplay_live_filter.c eq_dsp.c eq_snapshot.c -ldl -lm -pthread
+          cc $F -fPIC -shared -o tsan/libmgu_cp_live.so carplay_live_filter.c eq_dsp.c eq_snapshot.c mix_ring.c -ldl -lm -pthread
           # Link order puts the interposer first, so RTLD_NEXT resolves to fake ALSA without LD_PRELOAD.
           cc $F -o tsan/test_cp_bridge test_carplay_bridge.c -Ltsan -Wl,--no-as-needed -lmgu_cp_live -lfakealsa_live \
             -lm -pthread -Wl,-rpath,'$ORIGIN'

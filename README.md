@@ -83,7 +83,7 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | --- | --- | --- | --- |
 | [**Equalizer DSP**](apps/equalizer/README.md) | **0.3.0** | Experimental | Seven-band PCM EQ, saved presets and a local BMW MediaPlayer A/B test. Direct CarPlay, radio and Bluetooth PCM routing remains unverified. |
 | [**Audio Diagnostics**](apps/mgu_audio_diagnostics/README.md) | **0.1.3** | Stable / read-only | Displays CarPlay process metadata, AudioManager routes, SmartX, ALSA, and PCM client diagnostics. |
-| [**Active Sound**](apps/active_sound/README.md) | **0.5.6** | Experimental | Active sound design: 21 synthesized engine sounds (inline-6, V8, V10, V12, rotary, boxer, six diesels incl. big rig with engine brake, electric, turbine) following real rpm and torque; subtle factory-ASD character by default; exhaust pipe model with stereo banks, each tunable (pops, bangs, bass, rasp, resonance, turbo, blow-off, engine brake ...). Plays on the phone via QR code (mixes with music; through CarPlay/Bluetooth; needs **Active Sound Phone Port**) or on the head unit as an overlay on top of CarPlay through BMW's app channel OapGenericOverlay (test), or a free BMW media source (needs **Active Sound PCM Output**). In the G21: signals and phone route work; overlay channel plays (playFile, then connect) but is silent while CarPlay plays music; 0.5.6 adds a test of the interrupt channel. |
+| [**Active Sound**](apps/active_sound/README.md) | **0.6.0** | Experimental | Active sound design: 21 synthesized engine sounds (inline-6, V8, V10, V12, rotary, boxer, six diesels incl. big rig with engine brake, electric, turbine) following real rpm and torque; subtle factory-ASD character by default; exhaust pipe model with stereo banks, each tunable (pops, bangs, bass, rasp, resonance, turbo, blow-off, engine brake ...). Plays on the phone via QR code (mixes with music; through CarPlay/Bluetooth; needs **Active Sound Phone Port**), **mixed into the CarPlay music on the head unit** (0.6.0, through the Equalizer's CarPlay filter; needs **Equalizer PCM DSP** 0.4.0 and the CarPlay switch in the Equalizer app), or through BMW's app channels OapGenericOverlay/OapGenericInterrupt (test; the car mutes them while CarPlay plays) or a free BMW media source (needs **Active Sound PCM Output**). |
 
 ### Exterior lighting (use on private ground while parked)
 
@@ -106,7 +106,7 @@ The same [store catalog](mgu-repo.json) lists **16 apps** and **10 native helper
 
 | Helper | Version | Used by |
 | --- | --- | --- |
-| `mgu-equalizer-dsp` | **0.2.3** | Equalizer DSP, Video Hub and Audio Diagnostics |
+| `mgu-equalizer-dsp` | **0.4.0** | Equalizer DSP, Video Hub, Audio Diagnostics and Active Sound (CarPlay mix) |
 | `mgu-game-net` | **0.1.0** | GameStation phone controllers |
 | `mgu-gamestation-audio` | **0.2.0** | On-demand GameStation ALSA PCM output |
 | `mgu-gamestation-retro` | **0.3.0** | On-demand GameStation native cartridge and disc cores |

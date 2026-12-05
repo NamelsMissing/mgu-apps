@@ -1,4 +1,4 @@
-# Active Sound 0.5.6 — MGU / iDrive 7
+# Active Sound 0.6.0 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,21 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.6.0: Motorsound in der CarPlay-Musik (Ausgabe „Head unit via CarPlay“)
+
+Aus den Fahrzeugtests 0.5.x: Die BMW-App-Kanäle spielen zwar, das Auto schaltet sie aber stumm, sobald CarPlay Ton sendet. Außerdem nimmt der BMW-Player nur fertige Dateien an, keinen Live-Strom. Der CarPlay-Filter der Equalizer-App (`libmgu_cp_live.so`) sitzt genau dort, wo CarPlay die Musik schreibt (`smartx:CarPlayMain_CF_48_STEREO`, S16LE 48 kHz Stereo). Ab Equalizer PCM DSP 0.4.0 mischt er dort einen zweiten Strom dazu:
+
+1. Active Sound rendert den Motor live (48 kHz Stereo, Character „Subtle“ als Standard) und schickt ihn uhrgetaktet mit 60 ms Vorlauf über `/run/mgu-equalizer-dsp/mix.sock` an den DSP-Dienst (`carplay_mix.js`).
+2. Der Dienst schreibt die Blöcke in einen Ringpuffer in tmpfs: `/run/mgu-equalizer-pub/engine-mix.ring`, 341 ms, für den CarPlay-Prozess lesbar (`native/equalizer-dsp/mix.js`).
+3. Der Filter im CarPlay-Prozess bildet den Ring nur lesend ab, liest 64 ms hinter der Schreibposition und addiert ihn zu jedem Musikblock, mit Sättigung und Einblendung (`experiments/carplay_alsa/mix_ring.c`). Der EQ wirkt nur auf die Musik. Ist er aus, bleibt die Musik bitgenau, solange kein Motor läuft. Kommen 400 ms lang keine Daten, blendet der Filter den Motor innerhalb eines Blocks aus.
+
+Voraussetzungen und Grenzen:
+- Equalizer PCM DSP 0.4.0 (kommt per Store-Abhängigkeit mit) und in der Equalizer-App im Tab CarPlay der Schalter **an**. Die EQ-Bänder dürfen flach bleiben.
+- Nach dem Update einmal die MGU neu starten oder in der Equalizer-App „Jetzt aktivieren“ wählen. Erst dann lädt CarPlay den neuen Filter.
+- Zu hören ist der Motor nur, während CarPlay Musik abspielt. Ohne Musik schreibt CarPlay nichts, in das gemischt werden könnte.
+- Siri, Telefon und Navi-Ansagen laufen über andere PCMs und bleiben unberührt.
+- Die Statuszeile „Head unit (CarPlay mix)“ zeigt, ob der Filter mischt (`mix_state=2`) und wie viele Sekunden schon gemischt wurden.
 
 ## 0.5.6: Interrupt-Kanal (Test)
 

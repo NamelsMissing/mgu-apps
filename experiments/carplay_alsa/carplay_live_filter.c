@@ -7,6 +7,10 @@
 #define _GNU_SOURCE
 #include "carplay_live_filter.h"
 #include "eq_snapshot.h"
+#include "mix_ring.h"
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -87,6 +91,20 @@ static _Atomic(int) g_status_valid, g_status_rate, g_status_negotiated;
 static _Atomic(uint32_t) g_status_revision;
 static _Atomic(uint64_t) g_dsp_blocks, g_dsp_ns_total, g_dsp_ns_max;
 static char g_status_path[BRIDGE_PATH_MAX];
+/* Engine mix ring (Active Sound): mapped by the bridge thread, read by the audio
+ * thread under g_lock. A mapping is published once and never unmapped (a replaced
+ * file gets a new mapping; at most MIX_MAX_MAPS per process). */
+#define MIX_MAX_MAPS 8
+typedef struct { const uint8_t *map; size_t size; } MixMap;
+static MixMap g_mix_maps[MIX_MAX_MAPS];
+static _Atomic(int) g_mix_pub = -1;      /* index into g_mix_maps, -1 = none */
+static int g_mix_count;                   /* bridge thread only */
+static dev_t g_mix_dev; static ino_t g_mix_ino;
+static char g_mix_path[BRIDGE_PATH_MAX];
+static MguMixState g_mix;                 /* g_lock */
+static int g_mix_index = -1;              /* g_lock: mapping g_mix uses */
+static _Atomic(uint64_t) g_mix_frames, g_mix_resyncs, g_mix_underruns;
+static _Atomic(int) g_mix_state;          /* 0 no ring, 1 mapped, 2 mixing */
 
 /* alsa-lib exports the hw_params getters twice: ALSA_0.9 (old API, returns the
  * value) and ALSA_0.9.0rc4 (stores it, returns 0). On the MGU (glibc 2.27) a plain
@@ -124,6 +142,7 @@ static void clear_stream(void) {
     memset(&g_dsp, 0, sizeof(g_dsp));
     /* A new or renegotiated stream picks up the newest bridge configuration. */
     g_desired_dirty = g_have_desired; g_fading_out = 0;
+    g_mix.have_rp = 0; g_mix.gain = 0; g_mix.pending = 0;
 }
 static int config_equal(const MguEqConfig *a, const MguEqConfig *b) {
     if (a->enabled != b->enabled || a->auto_headroom != b->auto_headroom || a->preamp_db != b->preamp_db ||
@@ -248,14 +267,15 @@ int mgu_cp_live_bridge_poll(const char *path) {
  * replaced atomically. Enabled by MGU_CP_LIVE_STATUS=<path>. */
 static void write_status(void) {
     if (!g_status_path[0]) return;
-    char tmp[BRIDGE_PATH_MAX + 8], text[768];
+    char tmp[BRIDGE_PATH_MAX + 8], text[1024];
     snprintf(tmp, sizeof tmp, "%s.tmp", g_status_path);
     const uint64_t blocks = atomic_load(&g_dsp_blocks);
     const int n = snprintf(text, sizeof text,
         "armed=%d negotiated=%d rate=%d applied_valid=%d applied_revision=%u\n"
         "write_calls=%llu processed_frames=%llu bypassed_frames=%llu unsupported=%llu partial_writes=%llu\n"
         "dsp_blocks=%llu dsp_avg_us=%.1f dsp_max_us=%.1f\n"
-        "bridge_polls=%llu publishes=%llu applies=%llu rejects=%llu last_error=%d\n",
+        "bridge_polls=%llu publishes=%llu applies=%llu rejects=%llu last_error=%d\n"
+        "mix_state=%d mix_frames=%llu mix_resyncs=%llu mix_underruns=%llu\n",
         atomic_load(&g_armed), atomic_load(&g_status_negotiated), atomic_load(&g_status_rate),
         atomic_load(&g_status_valid), (unsigned)atomic_load(&g_status_revision),
         (unsigned long long)atomic_load(&g_write_calls), (unsigned long long)atomic_load(&g_processed_frames),
@@ -264,7 +284,9 @@ static void write_status(void) {
         blocks ? atomic_load(&g_dsp_ns_total) / 1000.0 / blocks : 0.0, atomic_load(&g_dsp_ns_max) / 1000.0,
         (unsigned long long)atomic_load(&g_bridge_polls), (unsigned long long)atomic_load(&g_bridge_publishes),
         (unsigned long long)atomic_load(&g_bridge_applies), (unsigned long long)atomic_load(&g_bridge_rejects),
-        atomic_load(&g_bridge_last_error));
+        atomic_load(&g_bridge_last_error),
+        atomic_load(&g_mix_state), (unsigned long long)atomic_load(&g_mix_frames),
+        (unsigned long long)atomic_load(&g_mix_resyncs), (unsigned long long)atomic_load(&g_mix_underruns));
     if (n <= 0) return;
     const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (fd < 0) return;
@@ -272,11 +294,30 @@ static void write_status(void) {
     close(fd);
     if (ok) rename(tmp, g_status_path);
 }
+/* Bridge thread: map the engine ring when it appears or was replaced. */
+static void mix_poll(void) {
+    if (!g_mix_path[0] || g_mix_count >= MIX_MAX_MAPS) return;
+    /* fstat via syscall: glibc >= 2.33 exports stat/fstat as new symbols, the MGU has 2.27 */
+    const int fd = open(g_mix_path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return;
+    struct stat st;
+    if (syscall(SYS_fstat, fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < (off_t)MGU_MIX_HEADER_BYTES ||
+        st.st_size > (off_t)(64u << 20) || (g_mix_count && st.st_dev == g_mix_dev && st.st_ino == g_mix_ino)) { close(fd); return; }
+    void *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) return;
+    g_mix_maps[g_mix_count].map = map; g_mix_maps[g_mix_count].size = (size_t)st.st_size;
+    g_mix_dev = st.st_dev; g_mix_ino = st.st_ino;
+    atomic_store_explicit(&g_mix_pub, g_mix_count, memory_order_release);
+    g_mix_count++;
+    if (atomic_load(&g_mix_state) == 0) atomic_store(&g_mix_state, 1);
+}
 static void *bridge_main(void *arg) {
     (void)arg;
     unsigned polls = 0;
     while (!atomic_load(&g_bridge_stop)) {
         (void)mgu_cp_live_bridge_poll(g_bridge_path);
+        mix_poll();
         if (++polls % 4 == 0) write_status();
         for (unsigned waited = 0; waited < g_bridge_interval_ms && !atomic_load(&g_bridge_stop); waited += 10) {
             struct timespec ts = {0, 10 * 1000000L};
@@ -294,6 +335,9 @@ int mgu_cp_live_bridge_start(const char *path, unsigned interval_ms) {
     const char *status = getenv("MGU_CP_LIVE_STATUS");
     if (status && *status && strlen(status) < BRIDGE_PATH_MAX) strcpy(g_status_path, status);
     else g_status_path[0] = 0;
+    const char *mix = getenv("MGU_CP_LIVE_MIX");
+    if (mix && *mix && strlen(mix) < BRIDGE_PATH_MAX) strcpy(g_mix_path, mix);
+    else g_mix_path[0] = 0;
     atomic_store(&g_bridge_stop, 0);
     /* The helper thread must never receive the host process's signals. */
     sigset_t all, old;
@@ -357,6 +401,27 @@ int snd_pcm_hw_params(snd_pcm_t *pcm, snd_pcm_hw_params_t *params) {
     pthread_mutex_unlock(&g_lock);
     return rc;
 }
+/* Audio thread, g_lock held. Picks up a newly published ring mapping. */
+static int mix_ready(uint64_t *now_ms) {
+    const int idx = atomic_load_explicit(&g_mix_pub, memory_order_acquire);
+    if (idx < 0) return 0;
+    if (idx != g_mix_index) {
+        memset(&g_mix, 0, sizeof(g_mix));
+        g_mix.map = g_mix_maps[idx].map; g_mix.size = g_mix_maps[idx].size;
+        g_mix_index = idx;
+    }
+    if (g_format != 2 /* S16_LE */ || g_channels != 2) return 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    *now_ms = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    return 1;
+}
+static void mix_stats(int mixed) {
+    atomic_store_explicit(&g_mix_frames, g_mix.mixed_frames, memory_order_relaxed);
+    atomic_store_explicit(&g_mix_resyncs, g_mix.resyncs, memory_order_relaxed);
+    atomic_store_explicit(&g_mix_underruns, g_mix.underruns, memory_order_relaxed);
+    atomic_store_explicit(&g_mix_state, mixed ? 2 : 1, memory_order_relaxed);
+}
 static snd_pcm_sframes_t filter_write(snd_pcm_t *pcm, const void *buf,
                                        snd_pcm_uframes_t frames, WriteFn original,
                                        int required_access, int is_mmap) {
@@ -378,9 +443,22 @@ static snd_pcm_sframes_t filter_write(snd_pcm_t *pcm, const void *buf,
     }
     bridge_consume();
     if (g_desired_dirty && g_negotiated) bridge_apply();
+    uint64_t now_ms = 0;
+    const int mix_on = g_negotiated && frames <= MAX_WRITE_FRAMES && mix_ready(&now_ms);
     if (!atomic_load(&g_armed) || !g_negotiated || frames > MAX_WRITE_FRAMES) {
         if (frames > MAX_WRITE_FRAMES) atomic_fetch_add(&g_unsupported, 1);
         atomic_fetch_add(&g_bypassed_frames, frames);
+        /* EQ off: the music passes bit-exact unless the engine ring is playing. */
+        if (mix_on && mgu_mix_wanted(&g_mix, g_rate, g_channels, now_ms)) {
+            memcpy(g_scratch, buf, frames * 4);
+            const int mixed = mgu_mix_add(&g_mix, (int16_t *)(void *)g_scratch, frames, g_rate, g_channels, now_ms);
+            const snd_pcm_sframes_t r = original(pcm, mixed ? (const void *)g_scratch : buf, frames);
+            mgu_mix_commit(&g_mix, r);
+            mix_stats(mixed);
+            pthread_mutex_unlock(&g_lock);
+            return r;
+        }
+        if (mix_on) { g_mix.gain = 0; g_mix.have_rp = 0; mix_stats(0); }
         pthread_mutex_unlock(&g_lock);
         return original(pcm, buf, frames);
     }
@@ -404,7 +482,10 @@ static snd_pcm_sframes_t filter_write(snd_pcm_t *pcm, const void *buf,
         pthread_mutex_unlock(&g_lock);
         return original(pcm, buf, frames);
     }
+    int mixed = 0;
+    if (mix_on) mixed = mgu_mix_add(&g_mix, (int16_t *)(void *)g_scratch, frames, g_rate, g_channels, now_ms);
     snd_pcm_sframes_t result = original(pcm, g_scratch, frames);
+    if (mix_on) { mgu_mix_commit(&g_mix, result); mix_stats(mixed); }
     if (result < (snd_pcm_sframes_t)frames) {
         atomic_fetch_add(&g_partials, 1);
         g_dsp = previous;

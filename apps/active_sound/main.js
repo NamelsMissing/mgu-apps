@@ -24,10 +24,11 @@ const M = require('./mapping');
 const { LivePlayer, exportDrive, renderDrive } = require('./player');
 const { HuRoute } = require('./hu_route');
 const { OverlayOutput } = require('./overlay');
+const { CarPlayMix } = require('./carplay_mix');
 const { WebServer } = require('./web-server');
 const { makeUi, PAGE, W, H } = require('./ui');
 
-const OUTPUTS = ['phone', 'overlay', 'interrupt', 'car', 'both'];
+const OUTPUTS = ['phone', 'carplay', 'overlay', 'interrupt', 'car', 'both'];
 const APP_CHANNELS = ['overlay', 'interrupt'];
 const CHARACTERS = ['subtle', 'detailed'];
 const VOLUME_STEP = 0.05;
@@ -80,7 +81,7 @@ mgu.run({
         // head-unit output only where a player exists; otherwise the phone is the output, whatever is stored
         let huBackend = null;
         // overlay needs only BMW's player; the PCM route needs the helper tool
-        const output = () => (APP_CHANNELS.indexOf(cfg.output) >= 0 ? (ctx.signals ? cfg.output : 'phone') : huBackend || cfg.output === 'phone' ? cfg.output : 'phone');
+        const output = () => (APP_CHANNELS.indexOf(cfg.output) >= 0 || cfg.output === 'carplay' ? (ctx.signals ? cfg.output : 'phone') : huBackend || cfg.output === 'phone' ? cfg.output : 'phone');
         const wantsHu = () => output() === 'car' || output() === 'both';
         // demo data (no car answering) only makes a sound when the user asked for demo data
         const demoAudible = () => ctx.settings.get('demo') === 'on';
@@ -110,6 +111,15 @@ mgu.run({
             log.info(name + ' ' + s.status + (s.detail ? ': ' + s.detail : ''));
             dirty = true;
         } }) : null;
+        // Engine mixed into the CarPlay music by the Equalizer's CarPlay filter (DSP service >= 0.4.0)
+        let dspClient = null; try { dspClient = require('./kit/dsp-client'); } catch (_) { /* older kit */ }
+        const cpMix = ctx.signals ? new CarPlayMix((n) => player.synth.renderS16(n), { log, request: dspClient && dspClient.request,
+            onState: (s) => {
+                if (s.status === 'error') say('CarPlay mix: ' + s.detail);
+                log.info('carplay mix ' + s.status + (s.detail ? ': ' + s.detail : ''));
+                dirty = true;
+            } }) : null;
+        let cpRetryAt = 0;
         const channels = { overlay: appChannel('overlay', 'OapGenericOverlay', 'OAPGenericOverlay'), interrupt: appChannel('interrupt', 'OapGenericInterrupt', 'OAPGenericInterrupt') };
         log.info('Active Sound: head unit player ' + (huBackend ? huBackend.name + ' ' + huBackend.bin : 'not found (aplay/ffmpeg missing)'));
 
@@ -138,8 +148,9 @@ mgu.run({
             volUp: () => actions.volume(cfg.volume + VOLUME_STEP),
             volDown: () => actions.volume(cfg.volume - VOLUME_STEP),
             nextOutput: () => {
-                const usable = OUTPUTS.filter((o) => o === 'phone' || (APP_CHANNELS.indexOf(o) >= 0 ? !!ctx.signals : !!huBackend));
+                const usable = OUTPUTS.filter((o) => o === 'phone' || (APP_CHANNELS.indexOf(o) >= 0 || o === 'carplay' ? !!ctx.signals : !!huBackend));
                 cfg.output = usable[(usable.indexOf(output()) + 1) % usable.length]; huRetryAt = 0; ovRetryAt = 0; save();
+                if (cfg.output === 'carplay') say('Head unit via CarPlay: mixed into the CarPlay music - needs the CarPlay switch in the Equalizer app');
                 if (cfg.output === 'overlay') say('Head unit overlay (test): BMW app channel on top of the media - muted while CarPlay plays');
                 if (cfg.output === 'interrupt') say('Head unit interrupt (test): BMW announcement channel - may lower the music');
             },
@@ -223,6 +234,11 @@ mgu.run({
             player.set(target.rpm, target.load, on, cfg.volume);
             const now = Date.now();
             // head unit overlay (BMW app channel on top of the media)
+            if (cpMix) {
+                if (output() === 'carplay' && on && !d.demo) {
+                    if (!cpMix.playing() && now >= cpRetryAt) { cpRetryAt = now + 5000; cpMix.start(); }
+                } else if (cpMix.playing()) cpMix.stop();
+            }
             for (const name of APP_CHANNELS) {
                 const ch = channels[name];
                 if (!ch) continue;
@@ -256,6 +272,13 @@ mgu.run({
             r.push({ name: 'Sound', value: !cfg.on ? 'Off' : sounding() ? 'On - following the engine' : target.demo ? 'On - silent with demo data' : 'On - waiting for the engine',
                 state: !cfg.on ? 'off' : sounding() ? 'ok' : 'warn' });
             const ph = server.phoneConnected();
+            if (output() === 'carplay') {
+                const f = cpMix.stats.filter;
+                r.push({ name: 'Head unit (CarPlay mix)', value: cpMix.playing()
+                    ? (cpMix.detail || 'Running') + (f && f.mix_frames ? ' - ' + Math.round(f.mix_frames / 48000) + ' s mixed' : '')
+                    : cpMix.detail || (sounding() ? 'Starting' : 'Waiting for sound on and engine'),
+                    state: cpMix.status === 'error' ? 'bad' : f && f.mix_state === 2 ? 'ok' : 'warn' });
+            }
             if (APP_CHANNELS.indexOf(output()) >= 0) {
                 const overlay = channels[output()], st = overlay.stats, secs = (st.served / 48000).toFixed(0);
                 r.push({ name: output() === 'overlay' ? 'Head unit overlay' : 'Head unit interrupt', value: overlay.playing()
