@@ -4,7 +4,9 @@
 //
 // * A permanent drop-in /etc/systemd/system/carplay.service.d/60-mgu-equalizer.conf
 //   (SuccessExitStatus=SIGKILL + EnvironmentFile=-/run/mgu-equalizer-carplay/carplay.env).
-//   Without that env file it changes nothing ("-"): CarPlay starts as it ships.
+//   / is read-only on the MGU: the MGU Store (mgu-deploy) installs it with the
+//   component ("dropins" in component.json) and removes it on uninstall. This
+//   module never writes /etc. Without the env file it changes nothing ("-").
 // * The boot step mgu-equalizer-carplay-boot.service (Before=carplay.service,
 //   after Waze's boot step) runs `carplay.js prepare` at every start. When the
 //   CarPlay EQ is on and the boot guard allows it, it checks that the library
@@ -138,23 +140,19 @@ class CarPlay {
         fs.writeFileSync(tmp, text, { mode: 0o644 }); fs.chmodSync(tmp, 0o644); fs.renameSync(tmp, this.envFile());
         return true;
     }
-    async writeDropin() {
-        const text = '# Equalizer DSP: CarPlay live EQ. Without the env file in /run (written at boot by\n'
-            + '# mgu-equalizer-carplay-boot.service only while the CarPlay EQ is on) CarPlay starts as it ships.\n[Service]\n'
-            + 'SuccessExitStatus=SIGKILL\nEnvironmentFile=-' + this.envFile() + '\n';
-        if (!fs.existsSync(this.o.dropinDir)) fs.mkdirSync(this.o.dropinDir, 0o755);
-        if (readText(this.dropin()) !== text) fs.writeFileSync(this.dropin(), text, { mode: 0o644 });
+    // The drop-in comes with the component (MGU Store); make sure systemd has it.
+    async ensureDropin() {
+        let unit = await this.show();
+        if (unit.dropins.indexOf(this.dropin()) >= 0) return unit;
+        if (!fs.existsSync(this.dropin())) throw new Error('CarPlay-Zusatz fehlt (' + this.dropin() + '). „Equalizer PCM DSP“ im MGU Store neu installieren.');
         await this.run('systemctl', ['daemon-reload']);
-        const unit = await this.show();
+        unit = await this.show();
         if (unit.dropins.indexOf(this.dropin()) < 0) throw new Error('systemd hat den CarPlay-Zusatz nicht geladen');
         return unit;
     }
+    // Only the env file in /run; the drop-in stays (inert without it).
     async removeFiles() {
-        let changed = false;
-        for (const f of [this.envFile(), this.dropin()]) {
-            if (fs.existsSync(f)) { fs.unlinkSync(f); changed = true; }
-        }
-        if (changed) await this.run('systemctl', ['daemon-reload']);
+        if (fs.existsSync(this.envFile())) fs.unlinkSync(this.envFile());
     }
     async preflight(unit) {
         if (!this.libPath || !fs.existsSync(this.libPath)) throw new Error('Filterbibliothek fehlt: ' + this.libPath);
@@ -200,10 +198,9 @@ class CarPlay {
     }
     async activate(why) {
         this.phase = 'starting'; this.error = '';
-        let unit = await this.show();
+        let unit = await this.ensureDropin();
         await this.preflight(unit);
         this.writeEnv(unit);
-        await this.writeDropin();
         unit = await this.restart();
         const ok = await this.waitMapped(unit);
         if (!ok) {
@@ -216,7 +213,7 @@ class CarPlay {
         return this.status();
     }
     async deactivate(reason) {
-        // Keep the drop-in (SIGKILL allowance) until CarPlay runs without the filter.
+        // The drop-in (SIGKILL allowance) stays; without the env file it is inert.
         const unit = await this.show();
         const had = fs.existsSync(this.envFile());
         if (had) fs.unlinkSync(this.envFile());
@@ -265,7 +262,7 @@ class CarPlay {
     // DSP service start: report what the boot step did, watch from now on.
     async boot() {
         if (!this.state.enabled) {
-            if (fs.existsSync(this.envFile()) || fs.existsSync(this.dropin())) {
+            if (fs.existsSync(this.envFile())) {
                 const unit = await this.show();
                 if (!this.mapped(unit.pid)) await this.removeFiles();
             }

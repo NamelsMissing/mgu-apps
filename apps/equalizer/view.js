@@ -182,7 +182,7 @@ function draw(r, t, s, a) {
         const cp = s.dspStatus && s.dspStatus.carplay, f = cp && cp.filter;
         panel(44, 92, 760, 330); panel(828, 92, 730, 330);
         text('CARPLAY-EQ', 73, 136, 23, DIM, { spacing: 1 });
-        const phase = !cp ? 'DSP-Dienst 0.3.1 fehlt' : cp.busy ? 'Wird umgeschaltet …' : { active: 'Aktiv', starting: 'Startet …', pending: 'Wartet auf Neustart', error: 'Fehler', off: 'Aus' }[cp.phase] || cp.phase;
+        const phase = !cp ? 'DSP-Dienst 0.3.2 fehlt' : cp.busy ? 'Wird umgeschaltet …' : { active: 'Aktiv', starting: 'Startet …', pending: 'Wartet auf Neustart', error: 'Fehler', off: 'Aus' }[cp.phase] || cp.phase;
         const secs = f && f.rate ? Math.round(f.processed_frames / f.rate) + ' s gefiltert · ' + Math.round(f.bypassed_frames / f.rate) + ' s Bypass' : '--';
         [['Schalter', cp ? cp.enabled ? 'Ein' : 'Aus' : '--'], ['Zustand', phase],
          ['Filter in CarPlay', cp && cp.phase === 'active' ? 'Geladen (PID ' + cp.pid + ')' : 'Nicht geladen'],

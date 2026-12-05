@@ -335,7 +335,7 @@ mgu.run({
         // ---- CarPlay live EQ ----
         const carplayStatus = () => s.dspStatus && s.dspStatus.carplay;
         async function carplayRequest(action) {
-            if (!s.dspOnline || !carplayStatus()) throw new Error('DSP-Dienst 0.3.1 nicht verbunden. Im MGU Store aktualisieren.');
+            if (!s.dspOnline || !carplayStatus()) throw new Error('DSP-Dienst 0.3.2 nicht verbunden. Im MGU Store aktualisieren.');
             if (Date.now() - standstillAt > 4500) throw new Error('Nur im Stand: CarPlay startet dafür kurz neu.');
             if (!s.carplayConfirm || s.carplayConfirm.action !== action || Date.now() - s.carplayConfirm.at > 8000) {
                 s.carplayConfirm = { action, at: Date.now() };

@@ -60,7 +60,10 @@ function world(opts) {
         if (cmd === 'su') return { code: 0, stdout: '', stderr: sys.preflight };
         throw new Error('unexpected command ' + cmd);
     };
-    if (opts.waze !== false) sys.loaded = ['/etc/systemd/system/carplay.service.d/50-waze-on-cluster.conf'];
+    // The MGU Store installed our drop-in with the component (unless a test says otherwise).
+    if (opts.dropin !== false) { fs.mkdirSync(dirs.dropin, { recursive: true }); fs.writeFileSync(path.join(dirs.dropin, '60-mgu-equalizer.conf'), '[Service]\n'); }
+    sys.loaded = (opts.waze !== false ? ['/etc/systemd/system/carplay.service.d/50-waze-on-cluster.conf'] : [])
+        .concat(opts.dropin !== false ? [path.join(dirs.dropin, '60-mgu-equalizer.conf')] : []);
     spawn();   // stock CarPlay is running
     let up = opts.uptime === undefined ? 30 : opts.uptime;
     const make = (extra) => new CarPlay(Object.assign({ dataDir: dirs.data, libPath: dirs.lib, runtimeDir: dirs.run, dropinDir: dirs.dropin,
@@ -88,11 +91,10 @@ async function main() {
             assert(env.indexOf('LD_PRELOAD=' + WAZE + ' ' + w.dirs.lib + '\n') === 0, env);
             assert(env.indexOf('MGU_CP_LIVE_SNAPSHOT=/run/mgu-equalizer-pub/carplay.snapshot') > 0);
             assert(env.indexOf('MGU_CP_LIVE_STATUS=/tmp/mgu-cp-live.status') > 0);
-            const dropin = fs.readFileSync(dropinOf(w), 'utf8');
-            assert(/SuccessExitStatus=SIGKILL/.test(dropin) && dropin.indexOf('EnvironmentFile=-' + path.join(w.dirs.run, 'carplay.env')) > 0);
+            assert.strictEqual(fs.readFileSync(dropinOf(w), 'utf8'), '[Service]\n', 'the Store\'s drop-in is never rewritten');
             assert(w.sys.calls.some((c) => c === 'kill ' + old));
             assert(!w.sys.calls.some((c) => /systemctl (stop|restart)/.test(c)), 'never stop/restart');
-            assert(w.sys.calls.indexOf('systemctl daemon-reload') < w.sys.calls.indexOf('kill ' + old), 'drop-in loaded before the kill');
+            assert(!w.sys.calls.some((x) => x === 'systemctl daemon-reload'), 'drop-in already loaded: no reload needed');
             const preflight = w.sys.calls.find((c) => c.indexOf('su ') === 0);
             assert(preflight.indexOf("LD_BIND_NOW=1 LD_PRELOAD='" + WAZE + ' ' + w.dirs.lib + "'") > 0, preflight);
             assert.strictEqual(JSON.parse(fs.readFileSync(path.join(w.dirs.data, 'carplay.json'), 'utf8')).enabled, true);
@@ -113,7 +115,7 @@ async function main() {
             const old = w.sys.pid;
             await assert.rejects(cp.setEnabled(true), /Ladetest/);
             assert.strictEqual(w.sys.pid, old); assert(!w.sys.calls.some((c) => c.indexOf('kill') === 0));
-            assert.strictEqual(envOf(w), null); assert(!fs.existsSync(dropinOf(w)));
+            assert.strictEqual(envOf(w), null); assert(fs.existsSync(dropinOf(w)));
             assert.strictEqual(cp.status().enabled, false); assert(/Ladetest/.test(cp.status().reason));
         } finally { cp.stop(); w.cleanup(); }
     });
@@ -121,7 +123,7 @@ async function main() {
         const w = world({ mapOk: false }), cp = w.make();
         try {
             await assert.rejects(cp.setEnabled(true), /nicht geladen/);
-            assert.strictEqual(envOf(w), null); assert(!fs.existsSync(dropinOf(w)));
+            assert.strictEqual(envOf(w), null);
             assert.strictEqual(w.sys.active, 'active'); assert(w.sys.pid > 0);
             assert.strictEqual(cp.status().enabled, false);
         } finally { cp.stop(); w.cleanup(); }
@@ -132,7 +134,7 @@ async function main() {
             await cp.setEnabled(true);
             const st = await cp.setEnabled(false);
             assert.strictEqual(st.enabled, false); assert.strictEqual(st.phase, 'off');
-            assert.strictEqual(envOf(w), null); assert(!fs.existsSync(dropinOf(w)));
+            assert.strictEqual(envOf(w), null); assert(fs.existsSync(dropinOf(w)), 'the Store owns the drop-in');
             const maps = fs.readFileSync(path.join(w.dirs.proc, String(w.sys.pid), 'maps'), 'utf8');
             assert(maps.indexOf('libmgu_cp_live') < 0 && maps.indexOf('libwocpatch') > 0);
             assert.strictEqual(w.sys.result, 'success');
@@ -218,7 +220,7 @@ async function main() {
             w.sys.pid = 0; w.sys.active = 'failed'; w.sys.result = 'core-dump';
             await cp.poll(); cp.stop();
             assert.strictEqual(cp.status().enabled, false); assert(/core-dump/.test(cp.status().reason));
-            assert.strictEqual(envOf(w), null); assert(!fs.existsSync(dropinOf(w)));
+            assert.strictEqual(envOf(w), null);
             assert.strictEqual(JSON.parse(fs.readFileSync(path.join(w.dirs.data, 'carplay.json'), 'utf8')).enabled, false);
         } finally { w.cleanup(); }
     });
@@ -240,8 +242,26 @@ async function main() {
             await cp.poll(); assert.strictEqual(cp.status().phase, 'active');
         } finally { cp.stop(); w.cleanup(); }
     });
+    await test('without the Store\'s drop-in nothing is written and CarPlay is not touched (read-only /)', async () => {
+        const w = world({ dropin: false }), cp = w.make();
+        try {
+            const old = w.sys.pid;
+            await assert.rejects(cp.setEnabled(true), /neu installieren/);
+            assert.strictEqual(w.sys.pid, old); assert.strictEqual(envOf(w), null); assert(!fs.existsSync(dropinOf(w)));
+            assert(!w.sys.calls.some((x) => x.indexOf('kill') === 0 || x.indexOf('su ') === 0));
+        } finally { cp.stop(); w.cleanup(); }
+    });
+    await test('a drop-in installed but not yet loaded is picked up with one daemon-reload', async () => {
+        const w = world(), cp = w.make();
+        try {
+            w.sys.loaded = w.sys.loaded.filter((x) => x.indexOf('60-mgu') < 0);
+            await cp.setEnabled(true);
+            assert(w.sys.calls.indexOf('systemctl daemon-reload') >= 0 && w.sys.calls.indexOf('systemctl daemon-reload') < w.sys.calls.findIndex((x) => x.indexOf('kill') === 0));
+            assert.strictEqual(cp.status().phase, 'active');
+        } finally { cp.stop(); w.cleanup(); }
+    });
     await test('restart is refused when no SIGKILL allowance is loaded', async () => {
-        const w = world({ waze: false }), cp = w.make();
+        const w = world({ waze: false, dropin: false }), cp = w.make();
         try {
             w.sys.loaded = [];
             await assert.rejects(cp.restart(), /SIGKILL/);
@@ -257,7 +277,7 @@ async function main() {
             const s = new Service({ runtime: path.join(root, 'run'), stateFile: path.join(root, 'settings.json'),
                 carplay: { libPath: path.join(root, 'none.so'), runtimeDir: path.join(root, 'cp'), dropinDir: path.join(root, 'd'), watch: false } });
             const st = s.status();
-            assert.strictEqual(st.version, '0.3.1'); assert.strictEqual(st.revision, 5);
+            assert.strictEqual(st.version, '0.3.2'); assert.strictEqual(st.revision, 5);
             assert.strictEqual(st.config.bands.length, 15); assert(st.config.bands.some((b) => b.frequencyHz === 100 && b.gainDb === 6.5));
             assert.strictEqual(st.maxBands, 16); assert.deepStrictEqual(st.bandTypes, ['peak', 'lowshelf', 'highshelf']);
             assert.strictEqual(st.carplay.enabled, false); assert.strictEqual(st.carplay.libraryPresent, false);

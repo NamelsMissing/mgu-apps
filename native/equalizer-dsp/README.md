@@ -1,4 +1,4 @@
-# Equalizer PCM DSP 0.3.1
+# Equalizer PCM DSP 0.3.2
 
 Gemeinsamer Hintergrunddienst für den Equalizer. Er filtert angeschlossene PCM-Audioquellen (Video Hub, Testmusik) und, wenn der Nutzer es in der Equalizer-App einschaltet, die **CarPlay-Musik**. Die Standardeinstellung ist Bypass, der CarPlay-EQ ist standardmäßig aus.
 
@@ -41,7 +41,7 @@ Aufgebaut wie Waze on Cluster (im Auto am 05.12.2026 nachgesehen). Es gibt einen
 1. **Ladetest:** `libmgu_cp_live.so` wird als CarPlay-Benutzer mit der exakten `LD_PRELOAD`-Liste in `/bin/ls` geladen (`LD_BIND_NOW=1`). Jede Ausgabe bricht ab.
 2. **Dateien:**
    - `/run/mgu-equalizer-carplay/carplay.env` enthält `LD_PRELOAD` (die aktuelle Liste von CarPlay bzw. Waze on Cluster plus Filter), `MGU_CP_LIVE_SNAPSHOT` und `MGU_CP_LIVE_STATUS`;
-   - der dauerhafte Drop-in `/etc/systemd/system/carplay.service.d/60-mgu-equalizer.conf` setzt `SuccessExitStatus=SIGKILL` und `EnvironmentFile=-…/carplay.env`; danach folgt `daemon-reload`. Ohne die Datei in `/run` bewirkt er nichts.
+   - der dauerhafte Drop-in `/etc/systemd/system/carplay.service.d/60-mgu-equalizer.conf` (`carplay-dropin.conf`) setzt `SuccessExitStatus=SIGKILL` und `EnvironmentFile=-…/carplay.env`. `/` ist auf der MGU schreibgeschützt: Den Drop-in legt der MGU Store (`mgu-deploy`, `"dropins"` in `component.json`) bei der Installation an und entfernt ihn bei der Deinstallation, wie bei Waze. Der Dienst schreibt nie nach `/etc`. Ohne die Datei in `/run` bewirkt der Drop-in nichts.
 3. **Neustart wie bei Waze:** SIGKILL auf den Hauptprozess, warten, `systemctl start carplay`. Niemals `systemctl restart/stop carplay`: Stock-CarPlay kann beim Beenden abstürzen, und `OnFailure` startet dann die MGU neu (Feldnotiz 01.12.2026).
 4. **Prüfung:** Ist die Bibliothek im neuen Prozess geladen? Sonst wird sofort zurückgebaut.
 

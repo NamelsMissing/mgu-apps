@@ -1,10 +1,10 @@
-# Equalizer DSP 0.4.1 für iDrive 7
+# Equalizer DSP 0.4.2 für iDrive 7
 
 Parametrischer Equalizer mit 15 frei einstellbaren Bändern (Glocke, Low-Shelf, High-Shelf). Er wirkt auf **CarPlay-Musik** (im Tab CarPlay einschalten), auf verbundene PCM-Apps wie Video Hub und auf den lokalen A/B-Test. Dazu gibt es die BMW-eigenen Klangregler (Bass, Höhen, Balance, Fader) mit automatischer Einrichtung.
 
 ## Installation
 
-Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren und **Equalizer DSP** installieren. Der Store installiert den Dienst **mgu-equalizer-dsp 0.3.1** mit dem CarPlay-Filter und seinem Startschritt. Die Filterkonfiguration gehört dem Hintergrunddienst und bleibt beim Schließen der Oberfläche erhalten. Gespeicherte 7-Band-Einstellungen und -Profile aus 0.3.x werden übernommen und klingen gleich.
+Im MGU Store die Quelle **NamelsMissing/mgu-apps** auf **main** aktualisieren und **Equalizer DSP** installieren. Der Store installiert den Dienst **mgu-equalizer-dsp 0.3.2** mit dem CarPlay-Filter und seinem Startschritt. Die Filterkonfiguration gehört dem Hintergrunddienst und bleibt beim Schließen der Oberfläche erhalten. Gespeicherte 7-Band-Einstellungen und -Profile aus 0.3.x werden übernommen und klingen gleich.
 
 ## CarPlay-EQ
 

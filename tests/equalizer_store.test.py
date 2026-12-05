@@ -9,8 +9,8 @@ for name in ('equalizer', 'mgu-equalizer-dsp'):
     assert name in entries, name
 app = json.loads((ROOT / 'apps/equalizer/app.json').read_text())
 tool = json.loads((ROOT / 'native/equalizer-dsp/component.json').read_text())
-assert app['version'] == entries['equalizer']['version'] == '0.4.1'
-assert tool['version'] == entries['mgu-equalizer-dsp']['version'] == '0.3.1'
+assert app['version'] == entries['equalizer']['version'] == '0.4.2'
+assert tool['version'] == entries['mgu-equalizer-dsp']['version'] == '0.3.2'
 assert entries['equalizer']['requires']['mgu-equalizer-dsp'] == tool['version']
 assert entries['mgu_video_hub']['version'] == '0.3.0'
 assert entries['mgu_video_hub']['requires']['mgu-equalizer-dsp'] == '0.2.3'
@@ -30,6 +30,11 @@ assert 'Before=carplay.service' in boot and 'After=local-fs.target waze-on-clust
 assert 'ExecStart=-/usr/bin/node /var/opt/mgu-equalizer-dsp/current/carplay.js prepare' in boot and 'Type=oneshot' in boot
 assert {'unit': 'mgu-equalizer-carplay-boot.service', 'target': 'multi-user.target'} in tool['enable']
 assert any(u['name'] == 'mgu-equalizer-carplay-boot.service' for u in tool['units'])
+# / is read-only on the MGU: the Store (mgu-deploy) installs the CarPlay drop-in, carplay.js never writes /etc.
+assert tool['dropins'] == [{'unit': 'carplay.service', 'name': '60-mgu-equalizer.conf', 'from': 'carplay-dropin.conf'}]
+dropin = (ROOT / 'native/equalizer-dsp/carplay-dropin.conf').read_text()
+assert 'SuccessExitStatus=SIGKILL' in dropin and 'EnvironmentFile=-/run/mgu-equalizer-carplay/carplay.env' in dropin
+assert "dropinDir: '/etc/systemd/system/carplay.service.d'" in (ROOT / 'native/equalizer-dsp/carplay.js').read_text()
 server = (ROOT / 'native/equalizer-dsp/server.js').read_text()
 assert '/var/opt/mgu-equalizer-dsp/current/libmgu_cp_live.so' in server
 assert (ROOT / 'kit/runtime/dsp-client.js').is_file()
