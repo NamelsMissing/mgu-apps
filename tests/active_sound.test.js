@@ -640,6 +640,8 @@ function fakeOverlayCar(opts) {
     const entry = repo.components.find((c) => c.id === 'active_sound');
     assert.ok(entry && entry.version === app.version && entry.requires['mgu-sound-net'] === comp.version);
     assert.ok(repo.components.find((c) => c.id === 'mgu-sound-net' && c.version === comp.version && c.path === 'native/sound-net'));
+    // module-level constants used by the actions (0.6.1: MIX_LEVELS sat inside loadConfig -> 'not defined' on tap)
+    assert.ok(/^const MIX_LEVELS = /m.test(mainSrc), 'MIX_LEVELS at module level');
     for (const f of fs.readdirSync(APP).filter((f) => /\.js$/.test(f) && f !== 'qr_vendor.js')) {
         const src = fs.readFileSync(path.join(APP, f), 'utf8');
         assert.ok(!/\?\.[a-zA-Z_(\[]|\?\?/.test(src), f + ': no ?. or ?? (head unit runs Node 8)');

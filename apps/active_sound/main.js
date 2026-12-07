@@ -33,11 +33,11 @@ const APP_CHANNELS = ['overlay', 'interrupt'];
 const CHARACTERS = ['subtle', 'detailed'];
 const VOLUME_STEP = 0.05;
 const CONFIG_FILE = 'active-sound.json';
+const MIX_LEVELS = [0, 6, 12, 18, 24];     // CarPlay mix level in dB (setup row and config)
 
 function loadConfig(dir, log) {
     const cfg = { profile: E.DEFAULT, on: false, volume: 0.6, output: 'phone',
         realRedline: M.DEFAULTS.realRedline, maxTorque: M.DEFAULTS.maxTorque, tune: {}, character: 'subtle', mixDb: 12 };
-    const MIX_LEVELS = [0, 6, 12, 18, 24];
     try {
         const v = JSON.parse(fs.readFileSync(path.join(dir, CONFIG_FILE), 'utf8'));
         if (v && typeof v === 'object') {

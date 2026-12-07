@@ -1,4 +1,4 @@
-# Active Sound 0.6.2 — MGU / iDrive 7
+# Active Sound 0.6.3 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
