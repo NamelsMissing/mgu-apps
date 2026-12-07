@@ -47,8 +47,9 @@ int mgu_mix_add(MguMixState *st, int16_t *pcm, size_t frames, unsigned rate, uns
     const uint64_t wp = st->last_wp;
     const uint32_t cap = rd32(h + 20);
     /* (Re)start a lag behind the writer when we have no position, fell behind
-     * by more than half the ring, or got ahead of it. */
-    if (!st->have_rp || st->rp > wp || wp - st->rp > cap / 2) {
+     * by more than three quarters of the ring (the writer catches up in bursts
+     * after a stall), or got ahead of it. */
+    if (!st->have_rp || st->rp > wp || wp - st->rp > cap - cap / 4) {
         st->rp = wp > MGU_MIX_LAG_FRAMES ? wp - MGU_MIX_LAG_FRAMES : 0;
         st->have_rp = 1; st->resyncs++;
     }

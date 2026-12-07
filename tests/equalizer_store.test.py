@@ -10,7 +10,7 @@ for name in ('equalizer', 'mgu-equalizer-dsp'):
 app = json.loads((ROOT / 'apps/equalizer/app.json').read_text())
 tool = json.loads((ROOT / 'native/equalizer-dsp/component.json').read_text())
 assert app['version'] == entries['equalizer']['version'] == '0.5.0'
-assert tool['version'] == entries['mgu-equalizer-dsp']['version'] == '0.4.0'
+assert tool['version'] == entries['mgu-equalizer-dsp']['version'] == '0.4.1'
 assert entries['equalizer']['requires']['mgu-equalizer-dsp'] == tool['version']
 assert entries['mgu_video_hub']['version'] == '0.3.0'
 assert entries['mgu_video_hub']['requires']['mgu-equalizer-dsp'] == '0.2.3'

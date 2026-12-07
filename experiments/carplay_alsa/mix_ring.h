@@ -31,7 +31,10 @@
 #define MGU_MIX_VERSION 1u
 #define MGU_MIX_HEADER_BYTES 4096u
 #define MGU_MIX_STALE_MS 400u
-#define MGU_MIX_LAG_FRAMES 3072u      /* read this far behind the writer (64 ms at 48 kHz) */
+/* Read this far behind the writer: 128 ms at 48 kHz. The car (07.12.) showed 1755 underruns in
+ * 13449 blocks with 64 ms - CarPlay writes up to 64 ms ahead in bursts and the app's Node
+ * event loop on the MGU stalls now and then; both have to fit into the lag. */
+#define MGU_MIX_LAG_FRAMES 6144u
 #define MGU_MIX_MAX_CAPACITY (1u << 18)
 
 typedef struct {

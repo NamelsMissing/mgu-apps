@@ -1,4 +1,4 @@
-# Active Sound 0.6.1 — MGU / iDrive 7
+# Active Sound 0.6.2 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,15 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.6.2: Lücken im CarPlay-Mix (mit Equalizer PCM DSP 0.4.1)
+
+Messung im G21 (07.12., 0.6.0 mit DSP 0.4.0) über die Bridge:
+- Der Filter war im CarPlay-Prozess geladen und mischte (`mix_state=2`, 287 s).
+- 1755 Lücken in 13449 Blöcken (13 %) und 34 Neusynchronisierungen.
+- Pegel im Ring: −32,8 dBFS RMS (V8, Subtle, Leerlauf, +0 dB).
+
+Ursache der Lücken: Der Filter las nur 64 ms hinter dem Schreiber. CarPlay schreibt bis zu 64 ms voraus, und die Node-Ereignisschleife der App hakt auf der MGU ab und zu. Beides passte nicht in den Abstand. DSP 0.4.1 liest 128 ms dahinter, der Ring fasst 683 ms, neu synchronisiert wird erst bei mehr als 3/4 Füllung. Die Statuszeile zeigt jetzt auch die Lücken. Nach dem Store-Update muss die MGU einmal neu starten (oder in der Equalizer-App „Jetzt aktivieren“), damit CarPlay den neuen Filter lädt.
 
 ## 0.6.1: Pegel des CarPlay-Mix
 

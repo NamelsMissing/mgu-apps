@@ -279,6 +279,7 @@ mgu.run({
                 const f = cpMix.stats.filter;
                 r.push({ name: 'Head unit (CarPlay mix)', value: cpMix.playing()
                     ? (cpMix.detail || 'Running') + (f && f.mix_frames ? ' - ' + Math.round(f.mix_frames / 48000) + ' s mixed' : '')
+                        + (f && f.mix_underruns ? ', ' + f.mix_underruns + ' gaps' : '')
                     : cpMix.detail || (sounding() ? 'Starting' : 'Waiting for sound on and engine'),
                     state: cpMix.status === 'error' ? 'bad' : f && f.mix_state === 2 ? 'ok' : 'warn' });
             }

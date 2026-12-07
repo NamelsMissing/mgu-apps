@@ -19,7 +19,7 @@ const MAGIC = 'MGASDRG1';
 const HEADER = 4096;
 const RATE = 48000;
 const CHANNELS = 2;
-const CAPACITY = 16384;            // frames, 341 ms
+const CAPACITY = 32768;            // frames, 683 ms (the filter reads 128 ms behind and resyncs beyond 3/4)
 const MAX_BLOCK = 16384;           // bytes per framed block
 
 function monoMs() {

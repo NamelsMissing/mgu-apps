@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CAP 8192u
+#define CAP 16384u
 static uint8_t ring[MGU_MIX_HEADER_BYTES + CAP * 4];
 static void w32(size_t at, uint32_t v) { memcpy(ring + at, &v, 4); }
 static void w64(size_t at, uint64_t v) { memcpy(ring + at, &v, 8); }
@@ -35,13 +35,13 @@ int main(void) {
     assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 1000) == 0);
 
     /* writer 5000 frames ahead, fresh heartbeat: start MGU_MIX_LAG_FRAMES behind it, ramp in */
-    produce(0, 5000, 1000);
+    produce(0, 9000, 1000);
     assert(mgu_mix_wanted(&st, 48000, 2, 1100));
     assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 1100) == 1);
-    assert(st.rp == 5000 - MGU_MIX_LAG_FRAMES && st.resyncs == 1);
+    assert(st.rp == 9000 - MGU_MIX_LAG_FRAMES && st.resyncs == 1);
     assert(pcm[1] < 1000 / 2 + 5 && pcm[1023 * 2 + 1] == 1000);   /* ramp up within the first block */
     mgu_mix_commit(&st, 512);                                     /* device took half */
-    assert(st.rp == 5000 - MGU_MIX_LAG_FRAMES + 512);
+    assert(st.rp == 9000 - MGU_MIX_LAG_FRAMES + 512);
 
     /* full gain, music + engine saturate instead of wrapping */
     for (int i = 0; i < 1024 * 2; ++i) pcm[i] = 32000;
@@ -58,17 +58,19 @@ int main(void) {
     mgu_mix_commit(&st, 1024);
 
     /* writer stalls: underrun is mixed partially and counted */
-    produce(5000, 5000, 1170);
-    memset(pcm, 0, sizeof pcm);
-    assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 1180) == 1);
-    assert(st.underruns >= 1);
-    mgu_mix_commit(&st, 1024);
+    produce(9000, 9000, 1170);
+    for (int i = 0; i < 6 && !st.underruns; ++i) {
+        memset(pcm, 0, sizeof pcm);
+        assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 1180) == 1);
+        mgu_mix_commit(&st, 1024);
+    }
+    assert(st.underruns == 1 && st.rp == 9000);
 
     /* writer jumped far ahead (app restarted): resync behind it */
-    produce(40000, 46000, 1200);
+    produce(60000, 66000, 1200);
     memset(pcm, 0, sizeof pcm);
     assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 1210) == 1);
-    assert(st.rp == 46000 - MGU_MIX_LAG_FRAMES && st.resyncs == 2);
+    assert(st.rp == 66000 - MGU_MIX_LAG_FRAMES && st.resyncs == 2);
     mgu_mix_commit(&st, 1024);
 
     /* heartbeat stale: one block fades out, then the music passes untouched */
@@ -82,7 +84,7 @@ int main(void) {
     for (int i = 0; i < 1024 * 2; ++i) assert(pcm[i] == 0);
 
     /* gain from the header (Q15): half */
-    header(16384); produce(46000, 52000, 3000);
+    header(16384); produce(66000, 76000, 3000);
     memset(&st, 0, sizeof st); st.map = ring; st.size = sizeof ring;
     memset(pcm, 0, sizeof pcm);
     assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 3010) == 1);
