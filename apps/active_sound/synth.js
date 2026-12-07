@@ -146,8 +146,11 @@
         if (!this.subF1) {
             this.subF1 = new Biquad(); this.subF2 = new Biquad();
             this.subHp = new Biquad().highpass(32, 0.7, this.sr);
-            this.subFx = new Biquad().lowpass(650, 0.7, this.sr);
-            this.subFx2 = new Biquad().lowpass(650, 0.7, this.sr);
+            // pops/bangs in the subtle character: a deep burble from the subwoofer, not a crackle
+            // from the front speakers (G21, 07.12.: 650 Hz still located them at the dash)
+            this.subFx = new Biquad().lowpass(SUB_FX_HZ, 0.54, this.sr);
+            this.subFx2 = new Biquad().lowpass(SUB_FX_HZ, 1.31, this.sr);
+            this.subJk = new Biquad().lowpass(650, 0.7, this.sr); this.subJk2 = new Biquad().lowpass(650, 0.7, this.sr);
             this.subF1.lowpass(250, 0.54, this.sr); this.subF2.lowpass(250, 1.31, this.sr);
         }
     };
@@ -233,7 +236,7 @@
         this.ctl = 0;
         this.body.forEach(function (b) { b.f.reset(); });
         [this.thumpF, this.thumpF2, this.intakeF, this.bovF, this.knockF, this.popF, this.bangF, this.jakeF, this.fxF, this.noiseF,
-            this.toneF, this.toneF2, this.dcF, this.mechF, this.combF, this.subF1, this.subF2, this.subHp, this.subFx, this.subFx2, this.sideF, this.dcS].forEach(function (f) { f.reset(); });
+            this.toneF, this.toneF2, this.dcF, this.mechF, this.combF, this.subF1, this.subF2, this.subHp, this.subFx, this.subFx2, this.subJk, this.subJk2, this.sideF, this.dcS].forEach(function (f) { f.reset(); });
         this.layers.forEach(function (l) { l.ph = 0; l.ph2 = 0; });
         if (hard) { this.rpm = this.tRpm; this.load = this.tLoad; this.gate = this.tOn; this.vol = this.tVol; }
     };
@@ -333,6 +336,7 @@
     };
 
     /** One backfire: a heavy low thump into the exhaust plus a burst of crackle. */
+    var SUB_FX_HZ = 130, SUB_FX_GAIN = 2.4;   // 24 dB/oct; gain keeps the burble about as strong below 150 Hz
     P._bang = function (strength) {
         var b = this.q.bangs * strength * (0.7 + 0.3 * this.random());
         if (b <= this.bangEnv) return;
@@ -383,7 +387,7 @@
                 this.loadHist += (this.load - this.loadHist) * 0.006;
                 this._control();
             }
-            var x = 0, fx = 0, tex = 0, side = 0, hs = 0;  // fx: crackle, bangs, engine brake; tex: combustion, clatter, valves (bright path); side: L-R
+            var x = 0, fx = 0, jk = 0, tex = 0, side = 0, hs = 0;  // fx: crackle, bangs, engine brake; tex: combustion, clatter, valves (bright path); side: L-R
             if (this.gate === 0 && this.tOn === 0) { outL[s] = 0; if (outR) outR[s] = 0; continue; }
             var rpmHz = this.rpm / 60;
 
@@ -434,7 +438,7 @@
                     fx += this.popF.run(this.noise() * this.popEnv) * 1.6 + (this.random() < 0.004 ? this.popEnv * 1.2 * this.noise() : 0);
                 }
                 if (this.bangEnv > 1e-3) { this.bangEnv *= bangDecay; fx += this.bangF.run(this.noise() * this.bangEnv) * 3.2; }
-                if (this.jakeEnv > 1e-3) { this.jakeEnv *= jakeDecay; fx += this.jakeF.run(this.noise() * this.jakeEnv) * 2.2; }
+                if (this.jakeEnv > 1e-3) { this.jakeEnv *= jakeDecay; jk += this.jakeF.run(this.noise() * this.jakeEnv) * 2.2; }
             } else {
                 // ---- tonal (electric / turbine)
                 var fm = 1 + (p.fm || 0) * Math.sin(TAU * this.phFm);
@@ -481,7 +485,7 @@
             var sub = this.subtle && !this.tonal && (!this.calibrating || this.calSub);
             // overrun effects are not darkened by the closed throttle; in the subtle character they
             // bypass its hard low-pass as a muffled burble instead of crackle
-            x += this.fxF.run((sub ? 0 : fx) + tex * lift) * 0.8;
+            x += this.fxF.run((sub ? 0 : fx + jk) + tex * lift) * 0.8;
             x = this.dcF.run(x) * this.norm;
             if (sub) {
                 // factory-ASD character: only the low engine orders and the dull body of the exhaust,
@@ -490,7 +494,9 @@
                 var pres = this.calibrating ? 1 : 0.4 + 0.6 * Math.max(this.load, 0.6 * this.rpmN);
                 x = (x * 0.55 + hs * 1.6 * this.norm) * pres / Math.sqrt(lift);
                 x = this.subF2.run(this.subF1.run(x)) * this.normSub;
-                x = this.subHp.run(x) + this.subFx2.run(this.subFx.run(fx)) * 1.3 * this.norm;
+                // engine brake keeps its bark (650 Hz, as before); pops and bangs go deep (SUB_FX_HZ)
+                x = this.subHp.run(x) + this.subFx2.run(this.subFx.run(fx)) * SUB_FX_GAIN * this.norm
+                    + this.subJk2.run(this.subJk.run(jk)) * 1.3 * this.norm;
             }
             if (this.small && !this.calibrating) {
                 // small speaker (phone, tablet): cut the sub-bass it can't play (it would only distort)

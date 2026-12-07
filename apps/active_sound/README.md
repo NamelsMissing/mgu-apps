@@ -1,4 +1,4 @@
-# Active Sound 0.6.3 — MGU / iDrive 7
+# Active Sound 0.6.4 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,10 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.6.4: Tiefere Fehlzündungen im Character „Subtle“
+
+Rückmeldung aus dem G21 (07.12.): Diesel und V8 Muscle klingen gut. Das Blubbern der Fehlzündungen (Pops und Bangs) ist aber zu hoch und hörbar vorn aus dem Armaturenbrett. In „Subtle“ laufen Pops und Bangs jetzt durch einen Tiefpass bei 130 Hz mit 24 dB/Oktave statt bei 650 Hz. Unterhalb von 150 Hz bleiben sie etwa gleich stark. So bekommt sie vor allem der Subwoofer, und man kann sie kaum noch orten. Das Bellen der Motorbremse bei den Diesel-Lkw bleibt wie bisher (650 Hz). „Detailed“ ist unverändert.
 
 ## 0.6.2: Lücken im CarPlay-Mix (mit Equalizer PCM DSP 0.4.1)
 
