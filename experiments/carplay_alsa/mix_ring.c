@@ -12,6 +12,17 @@ static uint64_t rd64(const uint8_t *p) {
     return __atomic_load_n((const uint64_t *)(const void *)p, __ATOMIC_ACQUIRE);
 }
 
+/* Music + engine: a soft knee from -2.5 dBFS instead of hard clipping. CarPlay music peaks near
+ * full scale; hard saturation of the sum crackled in the car (07.12.). y = K + e*r/(e+r) has
+ * slope 1 at the knee and approaches full scale without reaching it. Integer only. */
+static inline int16_t soft_sum(int32_t v) {
+    const int32_t K = 24576, r = 32767 - K;
+    const int32_t a = v < 0 ? -v : v;
+    if (a <= K) return (int16_t)v;
+    const int32_t e = a - K, y = K + (int32_t)((int64_t)e * r / (e + r));
+    return (int16_t)(v < 0 ? -y : y);
+}
+
 int mgu_mix_check(const void *map, size_t size, unsigned rate, unsigned channels) {
     const uint8_t *h = map;
     if (!h || size < MGU_MIX_HEADER_BYTES || memcmp(h, MGU_MIX_MAGIC, 8)) return -1;
@@ -63,8 +74,7 @@ int mgu_mix_add(MguMixState *st, int16_t *pcm, size_t frames, unsigned rate, uns
         if (i >= n || g == 0) continue;
         const size_t at = (size_t)((st->rp + i) & (cap - 1)) * 2;
         for (unsigned c = 0; c < 2; ++c) {
-            int32_t v = pcm[i * 2 + c] + (int32_t)(((int64_t)ring[at + c] * g) >> 15);
-            pcm[i * 2 + c] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+            pcm[i * 2 + c] = soft_sum(pcm[i * 2 + c] + (int32_t)(((int64_t)ring[at + c] * g) >> 15));
         }
     }
     st->gain = target;

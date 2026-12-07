@@ -1,4 +1,4 @@
-# Equalizer PCM DSP 0.4.1
+# Equalizer PCM DSP 0.4.2
 
 Gemeinsamer Hintergrunddienst für den Equalizer. Er filtert angeschlossene PCM-Audioquellen (Video Hub, Testmusik) und, wenn der Nutzer es in der Equalizer-App einschaltet, die **CarPlay-Musik**. Die Standardeinstellung ist Bypass, der CarPlay-EQ ist standardmäßig aus.
 
@@ -42,7 +42,7 @@ Format: Layout 2 mit 556 Byte. Es enthält Magic `MGEQSNP1`, Bandanzahl, je Band
   - Schreibposition A, Heartbeat (`CLOCK_MONOTONIC` ms), Schreibposition B;
   - ab Byte 4096 die Samples.
 - Ein Neustart des Dienstes verwendet die Datei weiter (gleiche Inode), damit die Abbildung im CarPlay-Prozess gültig bleibt.
-- Die Env-Datei für CarPlay enthält zusätzlich `MGU_CP_LIVE_MIX=<Ring>`. Der Bridge-Thread des Filters bildet den Ring nur lesend ab (`fstat` per Syscall wegen glibc 2.27). Der Audio-Thread liest 128 ms hinter der Schreibposition (bis 0.4.0: 64 ms, im Auto 13 % Lücken) und synchronisiert erst bei mehr als 3/4 Füllung neu, addiert nach dem EQ mit Sättigung und blendet über einen Block ein bzw. aus.
+- Die Env-Datei für CarPlay enthält zusätzlich `MGU_CP_LIVE_MIX=<Ring>`. Der Bridge-Thread des Filters bildet den Ring nur lesend ab (`fstat` per Syscall wegen glibc 2.27). Der Audio-Thread liest 128 ms hinter der Schreibposition (bis 0.4.0: 64 ms, im Auto 13 % Lücken) und synchronisiert erst bei mehr als 3/4 Füllung neu, addiert nach dem EQ mit weichem Knie ab −2,5 dBFS (seit 0.4.2; vorher harte Sättigung, knisterte im Auto) und blendet über einen Block ein bzw. aus.
 - Ein Ring ohne frischen Heartbeat (> 400 ms) oder mit Gain 0 bleibt stumm. Bei ausgeschaltetem EQ und stummem Ring wird bitgenau durchgereicht.
 - Nur S16LE Stereo mit der Rate des Rings (48 kHz) wird gemischt. Telefon, Siri und Navi bleiben unberührt.
 - Statusdatei: `mix_state` (0 kein Ring, 1 abgebildet, 2 mischt), `mix_frames`, `mix_resyncs`, `mix_underruns`.

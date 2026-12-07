@@ -1,4 +1,4 @@
-# Active Sound 0.6.4 — MGU / iDrive 7
+# Active Sound 0.6.5 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,13 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.6.5: Weiche Lastwechsel, kein Knistern beim Mischen (mit Equalizer PCM DSP 0.4.2)
+
+Rückmeldung aus dem G21 (07.12.): Das tiefe Dröhnen aus dem Subwoofer passt und muss nicht tiefer werden. Beim Wechsel zwischen Gas und Schub klang es aber hart umgeschaltet, und zwischendurch knisterte es.
+- **Lastwechsel:** Pegel, Dunkelheit und Motorordnungen des Characters „Subtle“ folgen der Last jetzt langsamer, mit 0,25 s beim Gasgeben und 0,45 s beim Gaswegnehmen (vorher 0,05 und 0,12 s). Ein Lastwechsel schwillt so innerhalb einer halben Sekunde an oder ab, statt abzureißen. Das Auslösen von Pops und Bangs reagiert weiter sofort.
+- **Knistern:** CarPlay-Musik reicht bis fast an die Vollaussteuerung. Kam der Motor dazu, schnitt der Filter die Spitzen hart ab, und das knisterte. Ab DSP 0.4.2 biegt der Filter die Summe ab −2,5 dBFS weich ab. Außerdem helfen die geringeren Lücken aus 0.6.2/0.4.1, beides wirkt erst nach einem Neustart der MGU.
+- Das Pfeifen beim Gaswegnehmen kam von den Schub-Pops, die bis 0.6.3 bis 650 Hz reichten. Seit 0.6.4 liegen sie unter 130 Hz.
 
 ## 0.6.4: Tiefere Fehlzündungen im Character „Subtle“
 

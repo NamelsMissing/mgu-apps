@@ -105,6 +105,9 @@
         // smoothing coefficients (per sample)
         var k = function (seconds, sr) { return 1 - Math.exp(-1 / (sr * seconds)); };
         this.kRpm = k(0.07, this.sr); this.kUp = k(0.05, this.sr); this.kDown = k(0.12, this.sr);
+        // subtle character: its level and darkness follow the load slower, so a load change is a
+        // swell and not a cut (G21, 07.12.: on/off throttle sounded switched)
+        this.kUpS = k(0.25, this.sr); this.kDownS = k(0.45, this.sr);
         this.kGate = k(0.25, this.sr); this.kGateOff = k(0.12, this.sr); this.kVol = k(0.08, this.sr);
         this.kSpoolUp = k(0.7, this.sr); this.kSpoolDown = k(0.25, this.sr);
         this.tRpm = 0; this.tLoad = 0; this.tOn = 0; this.tVol = 0.5;
@@ -238,7 +241,7 @@
         [this.thumpF, this.thumpF2, this.intakeF, this.bovF, this.knockF, this.popF, this.bangF, this.jakeF, this.fxF, this.noiseF,
             this.toneF, this.toneF2, this.dcF, this.mechF, this.combF, this.subF1, this.subF2, this.subHp, this.subFx, this.subFx2, this.subJk, this.subJk2, this.sideF, this.dcS].forEach(function (f) { f.reset(); });
         this.layers.forEach(function (l) { l.ph = 0; l.ph2 = 0; });
-        if (hard) { this.rpm = this.tRpm; this.load = this.tLoad; this.gate = this.tOn; this.vol = this.tVol; }
+        if (hard) { this.rpm = this.tRpm; this.load = this.tLoad; this.loadS = this.tLoad; this.gate = this.tOn; this.vol = this.tVol; }
     };
 
     /** Level matching between profiles: render a mid-range pull and scale to TARGET_RMS. */
@@ -281,7 +284,7 @@
         this.toneF2.lowpass(cut * 2, 0.5, sr);
         this.sideF.lowpass(cut * 0.9, 0.6, sr);
         if (this.subtle) {
-            var fs = 190 + 200 * this.load + 110 * rpmN;
+            var fs = 190 + 200 * this.loadS + 110 * rpmN;
             this.subF1.lowpass(fs, 0.54, sr); this.subF2.lowpass(fs, 1.31, sr);   // Butterworth-ish 4th order
         }
         if (!this.tonal) {
@@ -359,6 +362,7 @@
             // ---- smoothing of the targets
             this.rpm += (this.tRpm - this.rpm) * this.kRpm;
             this.load += (this.tLoad - this.load) * (this.tLoad > this.load ? this.kUp : this.kDown);
+            this.loadS += (this.tLoad - this.loadS) * (this.tLoad > this.loadS ? this.kUpS : this.kDownS);
             this.gate += (this.tOn - this.gate) * (this.tOn ? this.kGate : this.kGateOff);
             if (!this.tOn && this.gate < 1e-3) this.gate = 0;
             this.vol += (this.tVol - this.vol) * this.kVol;
@@ -429,7 +433,7 @@
                 var h = 0;
                 for (k = 0; k < this.orders.length; k++) h += Math.sin(TAU * this.phRev * this.orders[k].o) * this.orders[k].g;
                 x += h * 0.14 * (0.35 + 0.65 * this.load) * (0.15 + 0.85 * this.rpmN);
-                hs = h * (0.45 + 0.55 * this.load);            // the subtle chain is mostly these orders
+                hs = h * (0.45 + 0.55 * (this.subtle ? this.loadS : this.load));            // the subtle chain is mostly these orders
                 // ---- knock / clatter
                 if (p.knock) { this.knockEnv *= knockDecay; tex += this.knockF.run(this.noise() * this.knockEnv) * p.knock * 0.45; }
                 // ---- overrun crackle
@@ -480,7 +484,8 @@
             }
             // ---- cabin tone, DC block, level
             // level: idle and part load are quieter than full load, but not by 25 dB (about 10-12 dB)
-            var lift = this.calibrating || this.tonal ? 1 : 1 + 2.6 * (1 - this.load) * (1 - this.load) * (1 - this.rpmN);
+            var Ld = this.subtle ? this.loadS : this.load;
+            var lift = this.calibrating || this.tonal ? 1 : 1 + 2.6 * (1 - Ld) * (1 - Ld) * (1 - this.rpmN);
             x = this.toneF2.run(this.toneF.run(x)) * (this.calibrating ? 1 : 0.7 + 0.3 * this.load) * lift;
             var sub = this.subtle && !this.tonal && (!this.calibrating || this.calSub);
             // overrun effects are not darkened by the closed throttle; in the subtle character they
@@ -491,7 +496,7 @@
                 // factory-ASD character: only the low engine orders and the dull body of the exhaust,
                 // low-passed hard (24 dB/oct) between ~170 and ~480 Hz with load and rpm, no hiss, mono
                 // like a factory ASD: barely there at idle and steady cruising, grows with load and rpm
-                var pres = this.calibrating ? 1 : 0.4 + 0.6 * Math.max(this.load, 0.6 * this.rpmN);
+                var pres = this.calibrating ? 1 : 0.4 + 0.6 * Math.max(this.loadS, 0.6 * this.rpmN);
                 x = (x * 0.55 + hs * 1.6 * this.norm) * pres / Math.sqrt(lift);
                 x = this.subF2.run(this.subF1.run(x)) * this.normSub;
                 // engine brake keeps its bark (650 Hz, as before); pops and bangs go deep (SUB_FX_HZ)

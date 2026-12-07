@@ -627,7 +627,7 @@ function fakeOverlayCar(opts) {
         assert.ok(lonely.status === 'error' && /0\.4\.0/.test(lonely.detail), lonely.detail);
         srv.close(); server.ring.close();
         const dsp = repoEntry('mgu-equalizer-dsp');
-        assert.ok(dsp && dsp.version === '0.4.1' && repoEntry('active_sound').requires['mgu-equalizer-dsp'] === dsp.version);
+        assert.ok(dsp && dsp.version === '0.4.2' && repoEntry('active_sound').requires['mgu-equalizer-dsp'] === dsp.version);
     }
 
     /* ---------- manifest, store, Node 8 syntax ---------- */

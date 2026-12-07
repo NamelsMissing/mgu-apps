@@ -333,7 +333,7 @@
       "id": "active_sound",
       "kind": "app",
       "title": "Active Sound",
-      "version": "0.6.4",
+      "version": "0.6.5",
       "path": "apps/active_sound",
       "icon": "icon.png",
       "mguHmi": [
@@ -350,7 +350,7 @@
       "requires": {
         "mgu-sound-net": "0.1.0",
         "mgu-sound-pcm": "0.1.0",
-        "mgu-equalizer-dsp": "0.4.1"
+        "mgu-equalizer-dsp": "0.4.2"
       }
     },
     {
@@ -406,7 +406,7 @@
       "requires": {
         "idrive7-renderd": "2.1.6",
         "mgu-inputgate": "1.0.0",
-        "mgu-equalizer-dsp": "0.4.1"
+        "mgu-equalizer-dsp": "0.4.2"
       },
       "build": {
         "python": "tools/build_store_app.py",
@@ -421,7 +421,7 @@
       "id": "mgu-equalizer-dsp",
       "kind": "tool",
       "title": "Equalizer PCM DSP",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "path": "native/equalizer-dsp",
       "mguHmi": [
         "ID7"

@@ -43,10 +43,10 @@ int main(void) {
     mgu_mix_commit(&st, 512);                                     /* device took half */
     assert(st.rp == 9000 - MGU_MIX_LAG_FRAMES + 512);
 
-    /* full gain, music + engine saturate instead of wrapping */
+    /* full gain, music + engine bend softly instead of clipping or wrapping */
     for (int i = 0; i < 1024 * 2; ++i) pcm[i] = 32000;
     assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 1150) == 1);
-    assert(pcm[1] == 32767);
+    assert(pcm[1] > 28000 && pcm[1] < 32767);                        /* soft knee, no hard clip */
     mgu_mix_commit(&st, 1024);
     const uint64_t rp = st.rp;
 
@@ -91,6 +91,6 @@ int main(void) {
     memset(pcm, 0, sizeof pcm);
     assert(mgu_mix_add(&st, pcm, 1024, 48000, 2, 3020) == 1);
     assert(pcm[1] == 500);
-    puts("PASS: engine mix ring - lag start, ramp, partial commit, saturation, torn header, underrun, resync, stale fade-out, Q15 gain");
+    puts("PASS: engine mix ring - lag start, ramp, partial commit, soft knee, torn header, underrun, resync, stale fade-out, Q15 gain");
     return 0;
 }
