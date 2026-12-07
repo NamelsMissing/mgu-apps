@@ -36,7 +36,8 @@ const CONFIG_FILE = 'active-sound.json';
 
 function loadConfig(dir, log) {
     const cfg = { profile: E.DEFAULT, on: false, volume: 0.6, output: 'phone',
-        realRedline: M.DEFAULTS.realRedline, maxTorque: M.DEFAULTS.maxTorque, tune: {}, character: 'subtle' };
+        realRedline: M.DEFAULTS.realRedline, maxTorque: M.DEFAULTS.maxTorque, tune: {}, character: 'subtle', mixDb: 12 };
+    const MIX_LEVELS = [0, 6, 12, 18, 24];
     try {
         const v = JSON.parse(fs.readFileSync(path.join(dir, CONFIG_FILE), 'utf8'));
         if (v && typeof v === 'object') {
@@ -46,6 +47,7 @@ function loadConfig(dir, log) {
             if (OUTPUTS.indexOf(v.output) >= 0) cfg.output = v.output;
             if (CHARACTERS.indexOf(v.character) >= 0) cfg.character = v.character;
             if (M.REAL_REDLINES.indexOf(v.realRedline) >= 0) cfg.realRedline = v.realRedline;
+            if (MIX_LEVELS.indexOf(v.mixDb) >= 0) cfg.mixDb = v.mixDb;
             if (M.MAX_TORQUES.indexOf(v.maxTorque) >= 0) cfg.maxTorque = v.maxTorque;
             if (v.tune && typeof v.tune === 'object') {
                 E.PROFILES.forEach((p) => {
@@ -113,7 +115,7 @@ mgu.run({
         } }) : null;
         // Engine mixed into the CarPlay music by the Equalizer's CarPlay filter (DSP service >= 0.4.0)
         let dspClient = null; try { dspClient = require('./kit/dsp-client'); } catch (_) { /* older kit */ }
-        const cpMix = ctx.signals ? new CarPlayMix((n) => player.synth.renderS16(n), { log, request: dspClient && dspClient.request,
+        const cpMix = ctx.signals ? new CarPlayMix((n) => player.synth.renderS16(n), { log, gainDb: () => cfg.mixDb, request: dspClient && dspClient.request,
             onState: (s) => {
                 if (s.status === 'error') say('CarPlay mix: ' + s.detail);
                 log.info('carplay mix ' + s.status + (s.detail ? ': ' + s.detail : ''));
@@ -182,6 +184,7 @@ mgu.run({
                     log.info('hu test: ' + huTest.text + ' - ' + r.sources.length + ' sources, report ' + file);
                 }, (e) => { huTest.text = 'Test failed: ' + (e.message || e); }).then(() => { huTest.busy = false; dirty = true; });
             },
+            nextMixLevel: () => { cfg.mixDb = MIX_LEVELS[(MIX_LEVELS.indexOf(cfg.mixDb) + 1) % MIX_LEVELS.length]; save(); say('CarPlay mix level +' + cfg.mixDb + ' dB'); },
             nextRedline: () => { cfg.realRedline = M.nextIn(M.REAL_REDLINES, cfg.realRedline, 1); save(); },
             nextTorque: () => { cfg.maxTorque = M.nextIn(M.MAX_TORQUES, cfg.maxTorque, 1); save(); },
             exportWav: () => {

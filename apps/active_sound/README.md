@@ -1,4 +1,4 @@
-# Active Sound 0.6.0 — MGU / iDrive 7
+# Active Sound 0.6.1 — MGU / iDrive 7
 
 Active Sound Design für die MGU: Die echte Motordrehzahl und das Motormoment steuern einen virtuellen Motor. 21 synthetisierte Motorklänge, jeder einzeln einstellbar, alle eigene Synthese (keine Aufnahmen, keine Samples, keine Markennamen).
 
@@ -36,6 +36,10 @@ Seite **Tune** im Auto und Bereich **TUNE** auf dem Handy, je Regler 0–200 % i
 | Engine brake | Nur Diesel: Motorbremse („Jake Brake“), bellendes Stakkato im Schub |
 
 Elektro und Turbine haben nur Bass, Rasp und Whine. Pops, Bangs und Motorbremse laufen über einen eigenen, helleren Signalweg, damit sie bei geschlossener Drosselklappe nicht im gedämpften Kabinenklang untergehen. Die Pegelangleichung der Profile bezieht sich auf den Werkszustand, Einstellungen werden also nicht wieder herausgerechnet. „Engines“ markiert eingestellte Motoren mit TUNED; „Reset sound“ setzt den aktuellen Motor zurück.
+
+## 0.6.1: Pegel des CarPlay-Mix
+
+Erster Test im G21 (07.12.): Der Filter mischte (über 133 s), zu hören war aber nichts. Der Character „Subtle“ liegt im Leerlauf bei etwa −37 dBFS und bei 2000 U/min unter halber Last bei etwa −24 dBFS. CarPlay-Musik liegt um −14 dBFS und überdeckt das vollständig. Neue Einstellung unter Setup: **CarPlay mix level** mit 0, +6, +12, +18 oder +24 dB, Standard +12 dB. Ab −2 dBFS greift ein weiches Knie statt hartem Übersteuern. Der Mix sitzt vor der Lautstärkeregelung des Autos: Der Motor folgt dem Lautstärkeregler wie die Musik, die Einstellung bestimmt nur das Verhältnis zur Musik. Die Zeile „Head unit test“ (PCM-Route) ist dafür entfallen.
 
 ## 0.6.0: Motorsound in der CarPlay-Musik (Ausgabe „Head unit via CarPlay“)
 

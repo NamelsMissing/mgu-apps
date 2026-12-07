@@ -193,8 +193,9 @@ function makeUi(G) {
         setRow(cv, t, R(4), 'Demo drive WAV', vm.exporting ? 'Rendering...' : vm.exportText ? 'Saved' : '30 s, ' + vm.profile.short,
             vm.exportText || 'Writes active-sound-<engine>.wav to the app data folder', 'Export', a.exportWav, 'S_WAV', { busy: vm.exporting });
         const ht = vm.huTest || {};
-        setRow(cv, t, R(5), 'Head unit test', ht.busy ? 'Checking...' : ht.text ? 'Done' : 'Read only',
-            ht.lines ? 'Result below, also in active-sound-hu-report.json' : ht.text || 'Lists BMW media sources, checks which one Active Sound could use', 'Test', a.huTest, 'S_HUT', { busy: ht.busy });
+        // 0.6.1: the old head unit test row (PCM route) makes room for the level of the CarPlay mix
+        setRow(cv, t, R(5), 'CarPlay mix level', '+' + (c.mixDb || 0) + ' dB',
+            'Engine level against the music in "Head unit via CarPlay". Follows the car volume knob', 'Change', a.nextMixLevel, 'S_HUT');
         cv.fillRect(EDGE + 28, TOP + 366, W - 2 * EDGE - 56, 1, withAlpha('#ffffff', 0.12));
         if (ht.lines) {
             // head unit test result in full, wrapped (source lists can be long)

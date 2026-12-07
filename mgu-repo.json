@@ -333,7 +333,7 @@
       "id": "active_sound",
       "kind": "app",
       "title": "Active Sound",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "path": "apps/active_sound",
       "icon": "icon.png",
       "mguHmi": [

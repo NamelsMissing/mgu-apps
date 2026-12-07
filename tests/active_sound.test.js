@@ -585,7 +585,13 @@ function fakeOverlayCar(opts) {
 
     /* ---------- CarPlay mix: app -> DSP service mix.sock -> ring the CarPlay filter reads ---------- */
     {
-        const { CarPlayMix, LEAD_MS } = require(APP + '/carplay_mix');
+        const { CarPlayMix, LEAD_MS, boost } = require(APP + '/carplay_mix');
+        // level against the music: +12 dB is x3.98, loud peaks get a soft knee instead of wrapping
+        const lv = Buffer.alloc(8); lv.writeInt16LE(1000, 0); lv.writeInt16LE(-1000, 2); lv.writeInt16LE(30000, 4); lv.writeInt16LE(-32768, 6);
+        boost(lv, 12);
+        assert.ok(Math.abs(lv.readInt16LE(0) - 3981) <= 1 && Math.abs(lv.readInt16LE(2) + 3981) <= 1, lv.readInt16LE(0));
+        assert.ok(lv.readInt16LE(4) > 30000 && lv.readInt16LE(4) <= 32767 && lv.readInt16LE(6) < -30000);
+        const flat = Buffer.from([1, 2, 3, 4]); assert.strictEqual(boost(flat, 0), flat);
         const Mix = require(path.join(__dirname, '../native/equalizer-dsp/mix'));
         const run = fs.mkdtempSync(path.join(os.tmpdir(), 'as-mix-'));
         const server = new Mix.MixServer(new Mix.MixRing(run, { capacity: 16384 }));

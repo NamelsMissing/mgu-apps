@@ -21,10 +21,28 @@ const LEAD_MS = 60;          // keep the ring this far ahead of real time (filte
 const TICK_MS = 10;
 const STATUS_MS = 2000;
 
+/*
+ * Level against the music. The mix happens before the car's volume stage, so the engine
+ * follows the volume knob like the music; this only sets the balance between the two.
+ * The subtle character sits around -37 dBFS at idle and -24 dBFS at 2000 rpm - under CarPlay
+ * music (about -14 dBFS) that was inaudible in the G21 (07.12.). Soft knee above -2 dBFS.
+ */
+function boost(pcm, db) {
+    if (!db) return pcm;
+    const g = Math.pow(10, db / 20), K = 0.8;
+    for (let i = 0; i + 1 < pcm.length; i += 2) {
+        let x = pcm.readInt16LE(i) / 32768 * g;
+        const a = Math.abs(x);
+        if (a > K) x = (x < 0 ? -1 : 1) * (K + (1 - K) * Math.tanh((a - K) / (1 - K)));
+        pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(x * 32767))), i);
+    }
+    return pcm;
+}
+
 class CarPlayMix {
     /**
      * render(frames) -> Buffer of S16LE stereo (the live engine synth)
-     * opts: { runtime, log, onState, request (dsp-client request), connect, now }
+     * opts: { runtime, log, onState, request (dsp-client request), connect, now, gainDb() }
      */
     constructor(render, opts) {
         const o = opts || {};
@@ -35,6 +53,7 @@ class CarPlayMix {
         this.request = o.request || null;
         this.connect = o.connect || ((p) => net.connect(p));
         this.now = o.now || Date.now;
+        this.gainDb = o.gainDb || (() => 0);
         this.run = null; this.status = 'off'; this.detail = '';
         this.stats = { sent: 0, filter: null, hook: '' };
     }
@@ -77,7 +96,7 @@ class CarPlayMix {
         if (missing > RATE / 5) { run.produced = due - Math.floor(RATE * LEAD_MS / 1000); missing = due - run.produced; }   // stalled: skip, don't burst
         while (missing > 0) {
             const n = Math.min(missing, 960);
-            const pcm = this.render(n), head = Buffer.alloc(4);
+            const pcm = boost(this.render(n), this.gainDb()), head = Buffer.alloc(4);
             head.writeUInt32LE(pcm.length, 0);
             run.sock.write(Buffer.concat([head, pcm]));
             run.produced += n; missing -= n; this.stats.sent += n;
@@ -116,4 +135,4 @@ class CarPlayMix {
     }
 }
 
-module.exports = { CarPlayMix, RATE, LEAD_MS };
+module.exports = { CarPlayMix, RATE, LEAD_MS, boost };
