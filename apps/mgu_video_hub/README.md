@@ -1,7 +1,15 @@
-# MGU Video Hub 0.3.2 (experimental)
+# MGU Video Hub 0.3.3 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.3.3
+
+- **YouTube is built in:** Video Hub now requires the Store tool `mgu-video-ytdlp` 1.1.0, so the
+  Store installs yt-dlp with it. The tool brings its own JavaScript engine (QuickJS-ng) for YouTube's
+  challenges and needs only `mgu-python` from the Store's own source: **no extra source to add.**
+  Node.js 22 is used instead when it is installed (faster).
+- Not yet run on a car: a YouTube lookup with QuickJS on the MGU's CPU.
 
 ## What changed in 0.3.2
 

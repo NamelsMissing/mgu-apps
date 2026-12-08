@@ -123,7 +123,7 @@
       "id": "mgu_video_hub",
       "kind": "app",
       "title": "MGU Video Hub",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "path": "apps/mgu_video_hub",
       "icon": "icon.png",
       "mguHmi": [
@@ -134,7 +134,8 @@
         "mgu-inputgate": "1.0.0",
         "mgu-equalizer-dsp": "0.2.3",
         "mgu-video-net": "0.1.0",
-        "mgu-video-ffmpeg": "1.0.0"
+        "mgu-video-ffmpeg": "1.0.0",
+        "mgu-video-ytdlp": "1.1.0"
       },
       "build": {
         "python": "tools/build_store_app.py",
@@ -160,13 +161,11 @@
       "id": "mgu-video-ytdlp",
       "kind": "tool",
       "title": "Video Hub YouTube (yt-dlp 2026.12.06)",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "path": "native/video-ytdlp",
       "requires": {
-        "mgu-python": "1.0.2",
-        "jap-node22": "22.23.4"
+        "mgu-python": "1.0.2"
       },
-      "optional": true,
       "mguHmi": [
         "ID7"
       ],
