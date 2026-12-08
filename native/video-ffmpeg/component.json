@@ -1,0 +1,18 @@
+{
+  "id": "mgu-video-ffmpeg",
+  "kind": "tool",
+  "version": "1.0.0",
+  "license": "LGPL-3.0-or-later",
+  "title": "Video Hub Decoder (FFmpeg)",
+  "description": "Static x86-64 FFmpeg 7.1.6 for Video Hub: decodes local videos and YouTube streams to raw frames and PCM. No services, no units.",
+  "mguHmi": ["ID7"],
+  "files": [
+    {"path": "ffmpeg", "mode": "0755"},
+    {"path": "README.md", "mode": "0644"},
+    {"path": "build.sh", "mode": "0644"},
+    {"path": "COPYING.LGPLv3", "mode": "0644"},
+    {"path": "COPYING.GPLv3", "mode": "0644"},
+    {"path": "OPENSSL-copyright.txt", "mode": "0644"},
+    {"path": "ZLIB-copyright.txt", "mode": "0644"}
+  ]
+}

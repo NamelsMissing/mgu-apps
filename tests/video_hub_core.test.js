@@ -107,10 +107,13 @@ async function checkMissingResolver() {
     p.dispose();
 }
 async function checkDecoder(dir) {
-    const ffmpeg = v.executable('ffmpeg');
-    if (!ffmpeg) { console.log('Skipping decoder checks: ffmpeg missing'); return; }
+    // The fixture needs an ffmpeg with encoders; the player may use another one
+    // (VIDEO_HUB_TEST_DECODER, e.g. the shipped native/video-ffmpeg/ffmpeg, which has none).
+    const encoder = v.executable('ffmpeg');
+    if (!encoder) { console.log('Skipping decoder checks: ffmpeg missing'); return; }
+    const ffmpeg = process.env.VIDEO_HUB_TEST_DECODER || encoder;
     const movie = path.join(dir, 'clip.mp4');
-    cp.execFileSync(ffmpeg, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15', '-t', '8', '-c:v', 'mpeg4', '-y', movie]);
+    cp.execFileSync(encoder, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15', '-t', '8', '-c:v', 'mpeg4', '-y', movie]);
     const events = [];
     const p = new v.VideoBridge({warn() {}}, {ffmpeg, resolver:null, aplay:null, shmDir:dir, onEvent:(level, code) => events.push(code)});
     const source = {type:'local', path:movie, name:'clip'};
