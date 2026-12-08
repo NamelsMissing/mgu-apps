@@ -18,7 +18,8 @@ const MAGIC = 0x4656474d;
 const QUEUE_FRAMES = 3;
 const FRAME_MS = 1000 / FPS;
 const SHM_DIR = '/dev/shm', SHM_PREFIX = 'mgu-video-vhub-';
-const RESOLVE_TIMEOUT_MS = 25000, RESOLVE_CACHE_MS = 10 * 60 * 1000;
+const RESOLVE_TIMEOUT_MS = 60000,   // Python start-up and Node 22's challenge solving on the MGU's CPU
+      RESOLVE_CACHE_MS = 10 * 60 * 1000;
 
 function executable(name, extraDirs) {
     const dirs = String(process.env.PATH || '').split(':').filter(Boolean).concat(extraDirs || []);

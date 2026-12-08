@@ -1,7 +1,21 @@
-# MGU Video Hub 0.3.1 (experimental)
+# MGU Video Hub 0.3.2 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.3.2
+
+- **YouTube links can play now:** the new, optional Store tool **Video Hub YouTube
+  (yt-dlp)** (`mgu-video-ytdlp`, [native/video-ytdlp](../../native/video-ytdlp/README.md))
+  brings yt-dlp 2026.12.06. It runs in the Store's Python 3.12 (`mgu-python`) and solves
+  YouTube's JavaScript challenges in Node.js 22 (`jap-node22`), the way RideTube does.
+  Video Hub finds it in `/var/opt/mgu-video-ytdlp/current/`.
+- **To use it:** add the source `JustAnotherPU/mgu-apps` (Releases) once in the MGU Store
+  (it publishes `jap-node22`), then install *Video Hub YouTube (yt-dlp)* from this source.
+  Local videos need none of this, so Video Hub does not require the tool.
+- The YouTube lookup may now take up to 60 s (was 25 s): starting Python and solving the
+  challenge on the MGU's CPU takes longer than on a PC.
+- Not yet run on a car: the tool, and how long a lookup takes there.
 
 ## What changed in 0.3.1
 
@@ -12,9 +26,7 @@ UI language: English. It never writes to vehicle control units.
   7.1.6 built for exactly what the app uses ([native/video-ffmpeg](../../native/video-ffmpeg/README.md)),
   under `/var/opt/mgu-video-ffmpeg/current/`. Video Hub looks there after its `PATH`
   and `data/bin`. Update Video Hub in the Store; nothing to copy by hand.
-- **yt-dlp is still not provided.** It needs Python and a JavaScript runtime on the
-  head unit; YouTube links stay unavailable until then (the Connection page says so).
-  Local videos (USB or phone upload) do not need it.
+- **yt-dlp is not part of this version** (since 0.3.2: optional tool, see above).
 - Not yet run on a car: decoding speed of the software decoder on the MGU's CPU.
 
 ## What changed in 0.3.0

@@ -123,7 +123,7 @@
       "id": "mgu_video_hub",
       "kind": "app",
       "title": "MGU Video Hub",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "path": "apps/mgu_video_hub",
       "icon": "icon.png",
       "mguHmi": [
@@ -151,6 +151,22 @@
       "title": "Video Hub Decoder (FFmpeg 7.1.6)",
       "version": "1.0.0",
       "path": "native/video-ffmpeg",
+      "mguHmi": [
+        "ID7"
+      ],
+      "uninstallable": true
+    },
+    {
+      "id": "mgu-video-ytdlp",
+      "kind": "tool",
+      "title": "Video Hub YouTube (yt-dlp 2026.12.06)",
+      "version": "1.0.0",
+      "path": "native/video-ytdlp",
+      "requires": {
+        "mgu-python": "1.0.2",
+        "jap-node22": "22.23.4"
+      },
+      "optional": true,
       "mguHmi": [
         "ID7"
       ],

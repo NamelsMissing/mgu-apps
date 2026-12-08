@@ -75,7 +75,7 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**GameStation**](apps/mgu_gamestation/README.md) | **0.8.1** | Stable | Offline retro games and the original Mineworks Tycoon, GPU fullscreen, dedicated-route game audio, native NES, experimental PlayStation support, and iDrive or phone controls. Individual cores and audio routes may still need vehicle validation. |
-| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.3.1** | Experimental | Local videos and YouTube links using the head-unit playback tool, optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. |
+| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.3.2** | Experimental | Local videos and YouTube links using the head-unit playback tool, optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. |
 
 ### Sound
 
@@ -116,6 +116,7 @@ The same [store catalog](mgu-repo.json) lists **16 apps** and **10 native helper
 | `mgu-sound-net` | **0.1.0** | Active Sound phone link |
 | `mgu-sound-pcm` | **0.1.0** | Active Sound head-unit output |
 | `mgu-video-ffmpeg` | **1.0.0** | Video Hub decoder (static FFmpeg 7.1.6) |
+| `mgu-video-ytdlp` | **1.0.0** | Video Hub YouTube: yt-dlp 2026.12.06 (optional; needs `mgu-python` and `jap-node22` from `JustAnotherPU/mgu-apps`) |
 | `mgu-video-net` | **0.1.0** | Video Hub phone import |
 
 App and tool version numbers are maintained in `apps/*/app.json` and `native/*/component.json`, respectively; `mgu-repo.json` must match those files. Do not raise version numbers just to refresh documentation. A Store install or update also depends on the actual SDK, network access and vehicle setup.

@@ -1,0 +1,13 @@
+#!/bin/sh
+# yt-dlp for Video Hub (MGU Store tool mgu-video-ytdlp): the pinned yt-dlp zipapp in the Store's Python 3.12
+# (mgu-python), with YouTube's JavaScript challenges solved in Node.js 22 (jap-node22). No config files, no cache:
+# the app's uid may not write a home folder. Video Hub passes the proxy (the Store uplink) itself.
+here=$(cd "$(dirname "$0")" && pwd)
+PY=${MGU_YTDLP_PYTHON:-/var/opt/mgu-python/current/bin/python3}
+NODE=${MGU_YTDLP_NODE:-/var/opt/jap-node22/current/bin/node}
+if [ ! -x "$PY" ]; then echo "ERROR: yt-dlp needs mgu-python (Python 3.12 from the MGU Store): $PY is missing" >&2; exit 127; fi
+if [ -x "$NODE" ]; then
+    exec "$PY" -I "$here/ytdlp.pyz" --ignore-config --no-cache-dir --js-runtimes "node:$NODE" "$@"
+fi
+echo "WARNING: Node.js 22 (jap-node22) is missing: most YouTube videos need it" >&2
+exec "$PY" -I "$here/ytdlp.pyz" --ignore-config --no-cache-dir "$@"
