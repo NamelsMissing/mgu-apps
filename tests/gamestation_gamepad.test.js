@@ -1,0 +1,32 @@
+'use strict';
+
+// Xbox / PlayStation controllers paired with the phone: Gamepad API "standard" layout -> GameStation keys.
+const assert = require('assert');
+const {padKeys} = require('../apps/mgu_gamestation/gamepad_map');
+const html = require('../apps/mgu_gamestation/phone_page');
+
+const pad = (pressed, axes) => ({buttons: Array.from({length: 17}, (_, i) => ({pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0})),
+    axes: axes || [0, 0, 0, 0]});
+const keys = (kind, pressed, axes) => { const p = pad(pressed, axes); return Object.keys(padKeys(kind, p.buttons, p.axes)).sort(); };
+
+// Positional faces: bottom, right, left, top.
+assert.deepStrictEqual(keys('gba', [0]), ['b'], 'Xbox A / Cross (bottom) is B on Nintendo systems');
+assert.deepStrictEqual(keys('gba', [1]), ['a'], 'Xbox B / Circle (right) is A');
+assert.deepStrictEqual(keys('nds', [2, 3]), ['x', 'y']);
+assert.deepStrictEqual(keys('ps1', [0, 1, 2, 3]), ['a', 'b', 'x', 'y']);
+assert.deepStrictEqual(keys('ps1', [0]), ['a'], 'Cross is GameStation a (PlayStation Cross) on PS1');
+assert.deepStrictEqual(keys('genesis', [2, 0, 1]), ['a', 'b', 'c'], 'Mega Drive A B C left to right');
+// Shoulders, triggers, Back/Share, Start/Options, D-pad.
+assert.deepStrictEqual(keys('ps1', [4, 5, 6, 7, 8, 9]), ['l', 'l2', 'r', 'r2', 'select', 'start']);
+assert.deepStrictEqual(keys('nes', [12, 15]), ['right', 'up']);
+// Sticks: left stick directions, right stick the second D-pad; dead zone 0.5.
+assert.deepStrictEqual(keys('nes', [], [-0.9, 0.8, 0, 0]), ['down', 'left']);
+assert.deepStrictEqual(keys('nes', [], [0.3, -0.4, 0, 0]), []);
+assert.deepStrictEqual(keys('vb', [], [0, 0, 0.9, -0.9]), ['rRight', 'rUp']);
+// Analog triggers report value without pressed on some browsers.
+assert.deepStrictEqual(Object.keys(padKeys('ps1', [{}, {}, {}, {}, {}, {}, {pressed: false, value: 0.8}], [])), ['l2']);
+// The phone page inlines the same function and polls navigator.getGamepads().
+assert.ok(html.indexOf('var padKeys=function padKeys(kind, buttons, axes)') >= 0);
+assert.ok(/navigator\.getGamepads/.test(html) && /type:'gameMenu'/.test(html));
+new Function(/<script>([\s\S]*)<\/script>/.exec(html)[1]);
+console.log('ok: Xbox / PlayStation controllers via the phone: positional faces, shoulders, triggers, sticks, page script');

@@ -5,6 +5,7 @@
 // The page is a gamepad (works upright and sideways) plus a Games panel to add and
 // delete games. Plain ES5 in the browser: older phones and in-car browsers work too.
 const {platforms, extensions, byId} = require('./core_registry');
+const {padKeys} = require('./gamepad_map');
 const romTypes = Object.keys(extensions);
 const names = romTypes.reduce((out, id) => Object.assign(out, {[id]: byId[id].short}), {});
 const suffix = romTypes.reduce((out, id) => {
@@ -32,6 +33,7 @@ header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:
 #now b{color:var(--text);font-weight:600}
 #status{font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--warn);white-space:nowrap}
 #status.good{color:var(--ok)}#status.bad{color:var(--bad)}
+#pad-ctl{font-size:18px;color:var(--ok)}
 .hbtn{background:none;border:1px solid var(--edge);color:var(--text);border-radius:999px;padding:7px 13px;font:inherit;font-size:13px;font-weight:600}
 #pad{flex:1;display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto 1fr auto;align-items:center;justify-items:center;padding:10px 12px 14px;gap:8px;min-height:0}
 .shoulder{grid-row:1;width:100%;max-width:200px;height:46px;border-radius:12px 12px 22px 22px}
@@ -81,7 +83,7 @@ input[type=file]{width:100%;color:var(--text);margin:8px 0}
 .hex{position:static;width:clamp(38px,12vw,70px);height:clamp(38px,12vw,70px);border-radius:12px;touch-action:none}
 #diag-log{width:100%;min-height:130px;color:var(--text);background:var(--panel);margin-top:10px}
 </style></head><body>
-<header><span class="badge">P<span id="player">1</span></span><span id="now">GameStation</span><span id="status">CONNECTING</span><button class="hbtn" id="pause" hidden>Pause</button><button class="hbtn" id="gameMenu" hidden>Game Menu</button><button class="hbtn" id="open">Games</button></header>
+<header><span class="badge">P<span id="player">1</span></span><span id="now">GameStation</span><span id="pad-ctl" hidden>&#127918;</span><span id="status">CONNECTING</span><button class="hbtn" id="pause" hidden>Pause</button><button class="hbtn" id="gameMenu" hidden>Game Menu</button><button class="hbtn" id="open">Games</button></header>
 <main id="pad">
 <div id="left-shoulders"><button class="key shoulder" id="lbtn" data-key="l">L</button><button class="key shoulder" data-key="l2">L2</button></div>
 <div id="right-shoulders"><button class="key shoulder" data-key="r2">R2</button><button class="key shoulder" id="rbtn" data-key="r">R</button></div>
@@ -95,12 +97,12 @@ input[type=file]{width:100%;color:var(--text);margin:8px 0}
 <button class="key" data-key="rRight" aria-label="Second pad right">→</button></div><button class="key small" data-key="select">SELECT</button><button class="key small" data-key="start">START</button></div>
 <div id="actions"><button class="key face" id="x" data-key="x">X</button><button class="key face" id="y" data-key="y">Y</button><button class="key face" id="cbtn" data-key="c">C</button><button class="key face" id="a" data-key="a">A</button><button class="key face" id="b" data-key="b">B</button></div>
 <div id="hexpad" hidden>${hexButtons}</div>
-<p id="hint">Join the car's Wi-Fi and keep this page open. Slide your thumb on the cross for diagonals.</p>
+<p id="hint">Join the car's Wi-Fi and keep this page open. Slide your thumb on the cross for diagonals. An Xbox or PlayStation controller paired with this phone works too: press any of its buttons once.</p>
 </main>
 <section id="games"><header><h2>Games on the car</h2><button class="hbtn" id="close">Back to pad</button></header>
 <div id="list"><div class="empty">Loading&hellip;</div>
 <form id="upload"><b>Add a game you own</b><input type="file" id="rom" accept="${Object.keys(suffix).map(ext => '.' + ext).join(',')}" required>
-<button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB.</p></form></div>
+<button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB / DS 512 MiB / PlayStation 800 MiB.</p></form></div>
 <div><button class="hbtn" id="refresh">Refresh games</button>
 <button class="hbtn" id="log">Show diagnostic log</button>
 <a class="hbtn" id="export" hidden>Download log</a></div>
@@ -109,11 +111,12 @@ input[type=file]{width:100%;color:var(--text);margin:8px 0}
 (function(){'use strict';
 var q=new URLSearchParams(location.search),token=q.get('t')||'',player=q.get('p')==='2'?2:1,keys={},ws=null,timer=null,state={},buzz=!!navigator.vibrate;
 var $=function(id){return document.getElementById(id)};
+var pad={keys:{},id:'',home:false};
 $('player').textContent=String(player);if(player===2)document.body.className='p2';
 var NAMES=${JSON.stringify(names)},EXT=${JSON.stringify(suffix)},BUTTONS=${JSON.stringify(buttons)};
 function api(path){return path+(path.indexOf('?')<0?'?':'&')+'t='+encodeURIComponent(token)}
 function send(obj){if(ws&&ws.readyState===1)ws.send(JSON.stringify(obj))}
-function sendKeys(){send({type:'buttons',keys:Object.keys(keys).filter(function(k){return keys[k]})})}
+function sendKeys(){var all={},k;for(k in keys)if(keys[k])all[k]=true;for(k in pad.keys)all[k]=true;send({type:'buttons',keys:Object.keys(all)})}
 function setKey(k,v){if(!!keys[k]===v)return;keys[k]=v;if(v&&buzz)navigator.vibrate(8);sendKeys()}
 function release(){keys={};Array.prototype.forEach.call(document.querySelectorAll('.down,.glow.on'),function(el){el.classList.remove('down');el.classList.remove('on')});sendKeys()}
 function show(){var s=$('status'),p=$('pause'),n=$('now');
@@ -197,7 +200,21 @@ $('log').addEventListener('click',function(){
   $('diag-log').value=t;$('diag-log').hidden=false;$('export').href=api('/diagnostics?download=1');$('export').hidden=false;
  }).catch(function(e){$('diag-log').value=e.message;$('diag-log').hidden=false})
 });
-show();connect();
+// Bluetooth/USB controller paired with this phone: the browser's Gamepad API (shown after a first button press).
+var padKeys=${padKeys.toString()};
+function pollPad(){var list=[],g=null,i,next={},id='',k,changed=false;
+ try{list=navigator.getGamepads?navigator.getGamepads():[]}catch(_){list=[]}
+ for(i=0;i<list.length;i++)if(list[i]&&list[i].connected){g=list[i];break}
+ if(g){id=g.id;var allowed=BUTTONS[state.kind]||[],all=padKeys(state.kind,g.buttons,g.axes);
+  for(k in all)if(allowed.indexOf(k)>=0)next[k]=true;
+  var home=!!g.buttons[16]&&g.buttons[16].pressed;if(home&&!pad.home)send({type:'gameMenu'});pad.home=home}
+ if(state.paused||state.moving||$('games').className==='open')next={};
+ for(k in next)if(!pad.keys[k])changed=true;for(k in pad.keys)if(!next[k])changed=true;
+ pad.keys=next;if(changed){if(buzz&&Object.keys(next).length)navigator.vibrate(4);sendKeys()}
+ if(id!==pad.id){pad.id=id;var c=$('pad-ctl');c.hidden=!id;c.title=id;if(id)$('hint').textContent='Controller: '+id+'. Keep this page open with the screen on.'}
+ if(window.requestAnimationFrame&&!document.hidden)requestAnimationFrame(pollPad);else setTimeout(pollPad,50)}
+window.addEventListener('gamepadconnected',function(){pad.id='';});
+show();connect();pollPad();
 })();
 </script></body></html>`;
 

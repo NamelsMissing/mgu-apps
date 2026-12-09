@@ -1,6 +1,14 @@
-# MGU GameStation 0.9.0
+# MGU GameStation 0.9.1
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs. Pong and the original Mineworks Tycoon mini-game are built in, requiring no ROM upload.
+
+## New in 0.9.1: Xbox and PlayStation controllers
+
+Pair the controller with your **phone** over Bluetooth (iPhone: Settings → Bluetooth; Android: Bluetooth settings), open the GameStation controller page as usual and press any button on the controller once. A 🎮 appears in the page header and the controller drives that phone's player slot. Two phones with one controller each give two players. The page reads the browser's Gamepad API in the standard layout, so Xbox, PlayStation (DualShock 4, DualSense) and Switch Pro controllers work the same way.
+
+Face buttons go by position: bottom/right are B/A on Nintendo systems, Cross/Circle on PlayStation (with Square/Triangle as the other two), and left/bottom/right are A/B/C on Mega Drive. LB/RB (L1/R1) are L/R, the triggers L2/R2, View/Share is Select, Menu/Options is Start. The left stick and the D-pad steer, the right stick is the second D-pad (Virtual Boy, WonderSwan), and the Xbox/PS button opens the Game Menu. Keep the phone screen on: a locked phone pauses the page.
+
+Pairing a controller with the head unit itself is not supported: the BMW Bluetooth stack offers phone and audio profiles, not game controllers. Firefox only exposes controllers on HTTPS pages, so use Safari or Chrome.
 
 ## New in 0.9.0: Nintendo DS and direct video
 
