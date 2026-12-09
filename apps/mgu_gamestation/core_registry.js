@@ -12,6 +12,7 @@ const SECOND_PAD = ['rUp', 'rDown', 'rLeft', 'rRight'];
 const LIBRETRO_CORES = {
     gba: 'gpSP 5819380', a26: 'Stella 2014 7d1361e', a78: 'ProSystem 8a88014', pce: 'Beetle PCE Fast 4cf066e',
     vb: 'Beetle VB d5ae54c', ws: 'Beetle WonderSwan 4b01295', ngp: 'Beetle NGP a50d5ac', ps1: 'PCSX ReARMed 0f544ce',
+    nds: 'melonDS 4081e83',
 };
 
 function native(id, short, title, extensions, players, buttons, validate, options) {
@@ -91,7 +92,25 @@ const platforms = [
     native('ps1', 'PLAYSTATION', 'PlayStation', ['.chd', '.iso'], 2,
         STANDARD.concat(['x', 'y', 'l', 'r', 'l2', 'r2']), null,
         {tag: 'PS1', battery: true, disc: true, maxRom: 800 * 1024 * 1024}),
+    // DS cartridges are streamed to disk like discs and mapped by the helper (no copy through Node).
+    // The core keeps its own cartridge save file; touch comes from the screen or a phone.
+    native('nds', 'NINTENDO DS', 'Nintendo DS', ['.nds'], 1, STANDARD.concat(['x', 'y', 'l', 'r']), null,
+        {tag: 'NDS', disc: true, touch: true, direct: true, coreSaves: true, maxRom: 512 * 1024 * 1024}),
 ];
+
+/** CRC-16 (MODBUS) over the first 0x15E header bytes, stored at 0x15E: checks a DS cartridge image. */
+function ndsHeaderCrc(header) {
+    let crc = 0xffff;
+    for (let i = 0; i < 0x15e; i++) {
+        crc ^= header[i];
+        for (let b = 0; b < 8; b++) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1;
+    }
+    return crc;
+}
+function validNdsHeader(header, size) {
+    return header.length >= 0x200 && size >= 0x200 && ndsHeaderCrc(header) === header.readUInt16LE(0x15e) &&
+        header.readUInt32LE(0x20) >= 0x200 && header.readUInt32LE(0x20) < size;
+}
 
 function validNes(bytes) {
     if (bytes.length < 16 || bytes.toString('binary', 0, 4) !== 'NES\x1a' || !bytes[4]) return false;
@@ -130,4 +149,4 @@ function validRom(kind, name, bytes) {
         bytes.length <= maxRom(kind) && byId[kind].validate(bytes));
 }
 
-module.exports = {platforms, byId, consoles, extensions, detect, validRom, maxRom, MAX_ROM};
+module.exports = {platforms, byId, consoles, extensions, detect, validRom, maxRom, MAX_ROM, validNdsHeader, ndsHeaderCrc};

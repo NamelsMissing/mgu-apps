@@ -15,6 +15,8 @@ const {ControllerServer} = require('./controller_server');
 const {Library, title} = require('./library');
 const {Session} = require('./session');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const {byId} = require('./core_registry');
 const {AudioOutput} = require('./audio');
 const {AudioRoute} = require('./audio_route');
@@ -25,6 +27,9 @@ const NOTICE_MS = {info: 5000, warn: 8000, error: 10000};
 const MODE_ORDER = ['phones', 'phone', 'idrive', 'hybrid'];
 const SPEED_FRESH_MS = 5000, SPEED_MAX_KMH = 0.5;
 const TEST_IMAGE = 72, METRICS_ROWS = 10;
+// Direct video (0.9.0): native cores write frames to /dev/shm and mgu-render reads them itself.
+const VIDEO_ID = 75, VIDEO_REREGISTER_MS = 2000;
+const MSG_VIDEO = 13, MSG_DROP_VIDEO = 14;
 const KEY_NAMES = {a: 'A', b: 'B', c: 'C', x: 'X', y: 'Y', l: 'L', r: 'R', start: 'START', select: 'SELECT'};
 
 mgu.run({
@@ -58,6 +63,7 @@ mgu.run({
         let fps = 0, fpsFrames = 0, fpsAt = Date.now(), lastBroadcast = 0;
         let videoFps = 0, lastSubmitted = 0, lastDeferred = 0, videoBusyUntil = 0, lastGpu = null;
         let outputDue = 0, emulationTimer = null, videoBuffer = null;
+        let direct = null, directSeq = 0, pictureRect = null, touch = {x: 0, y: 0, down: false};
         let cpu = process.cpuUsage(), cpuPercent = 0, rendererState = '', lastIssue = '';
         const lastGame = library.last();
         if (lastGame) platform = Math.max(0, PLATFORMS.findIndex(p => p.id === lastGame.kind));
@@ -136,6 +142,11 @@ mgu.run({
                 (process.env.MGU_RENDERER || ctx.settings.get('renderer')) === 'software') return null;
             const client = gpu();
             if (!gpuActive()) return {title: 'VIDEO OUTPUT UNAVAILABLE', detail: 'The GPU renderer is not ready for this screen.'};
+            if (direct && direct.session === session) {
+                if (!client.native || !client.info || !client.info.video)
+                    return {title: 'VIDEO OUTPUT UNAVAILABLE', detail: 'This renderer does not offer video frames. Set Direct video to Off.'};
+                return direct.error ? {title: 'FRAME OUTPUT FAILED', detail: direct.error} : null;
+            }
             const unavailable = client.imageUnavailable();
             if (unavailable) return {title: unavailable, detail: 'Check the renderer version and negotiated pixmap capability.'};
             if (client.imageStats.error) return {title: 'FRAME UPLOAD FAILED', detail: client.imageStats.error};
@@ -145,6 +156,39 @@ mgu.run({
         function releaseImage(id) {
             if (gpu()) gpu().dropImage(id);
             imageById.delete(id);
+        }
+        // Direct video: the renderer reads the helper's /dev/shm frames and redraws by itself.
+        function directAvailable() {
+            const client = gpu();
+            return ctx.settings.get('directVideo') !== 'off' && (process.env.MGU_RENDERER || ctx.settings.get('renderer')) !== 'software' &&
+                !!(client && client.ready && client.native && client.info && client.info.video && gpuActive());
+        }
+        function videoMessage(type, id, file) {
+            const client = gpu();
+            if (!client || !client.ready || !client.native || typeof client._write !== 'function') return false;
+            const name = file ? Buffer.from(file + '\0', 'utf8') : null;
+            const len = name ? (name.length + 3) & ~3 : 0;
+            const b = Buffer.alloc(12 + len);
+            b.writeUInt32LE(type, 0); b.writeUInt32LE(4 + len, 4); b.writeUInt32LE(id, 8);
+            if (name) name.copy(b, 12);
+            return !!client._write(b);
+        }
+        function registerDirect(force) {
+            if (!direct || !direct.width) return;
+            const client = gpu(), now = Date.now();
+            if (!force && direct.client === client && now - direct.registeredAt < VIDEO_REREGISTER_MS) return;
+            // VIDEO again with the same id replaces it, so a renderer reconnect or PLACE never loses the frames.
+            if (videoMessage(MSG_VIDEO, VIDEO_ID, direct.file)) {
+                if (direct.client !== client) log.info('[GameStation] direct video ' + direct.width + 'x' + direct.height + ' registered');
+                direct.client = client;
+                direct.registeredAt = now;
+            }
+        }
+        function dropDirect() {
+            if (!direct) return;
+            videoMessage(MSG_DROP_VIDEO, VIDEO_ID);
+            try { fs.unlinkSync(direct.file); } catch (_) { /* the helper removed it */ }
+            direct = null;
         }
         function stopGpuTest() {
             if (!gpuTest) return;
@@ -248,6 +292,9 @@ mgu.run({
             if (!session) return;
             session.stop();
             releaseImage(IMAGE);
+            dropDirect();
+            pictureRect = null;
+            touch = {x: 0, y: 0, down: false};
             videoBuffer = null;
             log.info('[GameStation] stopped ' + session.kind + '/' + session.name);
             session = null; running = false;
@@ -263,19 +310,45 @@ mgu.run({
                 const spec = byId[kind];
                 if (!spec) throw new Error('Unknown console');
                 const bytes = spec.extensions.length ? library.read(kind, name) : null;
-                const save = spec.battery ? library.loadSave(kind, name) : null;
+                const save = spec.battery && !spec.coreSaves ? library.loadSave(kind, name) : null;
+                let videoFile = null, env = null;
+                if (/Native$/.test(spec.core || '') || kind === 'nes') {
+                    if (directAvailable()) {
+                        videoFile = '/dev/shm/mgu-video-gs-' + process.pid + '-' + (++directSeq);
+                        try { fs.unlinkSync(videoFile); } catch (_) { /* none left over */ }
+                    }
+                }
+                if (kind === 'nds') {
+                    const saves = path.join(ctx.dataDir, 'saves', 'nds'), bios = path.join(ctx.dataDir, 'bios', 'nds');
+                    [path.join(ctx.dataDir, 'saves'), saves, path.join(ctx.dataDir, 'bios'), bios].forEach(dir => {
+                        try { fs.mkdirSync(dir, 0o700); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+                    });
+                    env = {GS_SAVE_DIR: saves, GS_SYSTEM_DIR: bios,
+                        GS_NDS_LAYOUT: ctx.settings.get('ndsLayout') === 'stacked' ? 'Top/Bottom' : 'Left/Right'};
+                }
                 game = spec.create(bytes, (px, w, h) => {
                     if (!next) return;
                     if (!next.frame) log.info('[GameStation] first emulator image ' + w + 'x' + h);
                     next.paint(px, w, h);
                 }, {
-                    name, save, preferJs, canAudio: () => mayRun() && audio.acceptsPcm(), cpuPlayer2: singlePlayer(), keymap: ctx.settings.get('chip8Mapping'),
+                    name, save, preferJs, videoFile, env, canAudio: () => mayRun() && audio.acceptsPcm(), cpuPlayer2: singlePlayer(), keymap: ctx.settings.get('chip8Mapping'),
+                    pointer: () => touch,
+                    onVideo: (file, w, h, changed) => {
+                        if (!next || session !== next) return;
+                        if (!direct || direct.session !== next) {
+                            direct = {session: next, file, width: w, height: h, client: null, registeredAt: 0, error: ''};
+                            log.info('[GameStation] first direct video frame ' + w + 'x' + h);
+                        }
+                        direct.width = w; direct.height = h;
+                        next.video = {width: w, height: h};
+                        registerDirect(changed);
+                    },
                     canRun: () => !!next && session === next && mayRun() && !next.paused,
                     pads: () => padsForMode(mode(), idrive.buttons(), server.pads()),
                     onFrame: (block, duration) => {
                         if (game.frameMs) next.frameMs = game.frameMs;
                         next.recordFrame(duration);
-                        next.hasSave = !!game.sram();
+                        next.hasSave = !!byId[kind].coreSaves || !!game.sram();
                         fpsFrames++;
                         if (block && !next.paused) audio.write(block);
                         if (next.paused) { running = false; releasePlay(); }
@@ -307,9 +380,13 @@ mgu.run({
             }
             stopGpuTest();
             session = next;
+            if (game.videoFile) {
+                session.direct = true;
+                direct = {session, file: game.videoFile, width: 0, height: 0, client: null, registeredAt: 0, error: ''};
+            }
             outputDue = 0;
             session.title = game.title || title(name);
-            session.hasSave = typeof game.sram === 'function' && !!game.sram();
+            session.hasSave = !!byId[kind].coreSaves || typeof game.sram === 'function' && !!game.sram();
             idrive.setPong(kind === 'arcade');
             library.remember(kind, name);
             deleting = false; armed = null; fps = 0; fpsFrames = 0; fpsAt = Date.now();
@@ -402,6 +479,7 @@ mgu.run({
         }
         const actions = {
             open,
+            pictureRect: r => { pictureRect = r; },
             platform: i => { platform = i; deleting = false; armed = null; open(PAGE.GAMES); },
             turn: d => { listPage[platform] = (listPage[platform] || 0) + d; },
             play: item => start(item.kind, item.name),
@@ -495,7 +573,18 @@ mgu.run({
         });
         ctx.ui.onClick('BTN_PAIR', () => open(page === PAGE.PADS ? (session ? PAGE.PLAY : PAGE.GAMES) : PAGE.PADS));
         ctx.ui.onClick('BTN_DIAG', () => open(page === PAGE.DIAG ? (session ? PAGE.PLAY : PAGE.GAMES) : PAGE.DIAG));
-        if (ctx.onTap) ctx.onTap((x, y) => { if (x >= 0 && x < W && y >= 52) toggleGameMenu(); });
+        const onPicture = (x, y) => !!pictureRect && x >= pictureRect.x && x < pictureRect.x + pictureRect.w &&
+            y >= pictureRect.y && y < pictureRect.y + pictureRect.h;
+        if (ctx.onTap) ctx.onTap((x, y) => {
+            if (session && byId[session.kind].touch && onPicture(x, y)) return;      // the DS touch screen
+            if (x >= 0 && x < W && y >= 52) toggleGameMenu();
+        });
+        // Touch on the game picture is the DS stylus (pointer coordinates over the whole picture).
+        if (typeof ctx.onTouch === 'function') ctx.onTouch((phase, x, y) => {
+            if (!session || !byId[session.kind].touch || !pictureRect) { touch.down = false; return; }
+            if (phase === 3 || !onPicture(x, y)) { touch.down = false; return; }
+            touch = {x: (x - pictureRect.x) / pictureRect.w, y: (y - pictureRect.y) / pictureRect.h, down: true};
+        });
         if (typeof ctx.onTab === 'function') ctx.onTab(i => open(i));
         checkSafety = () => {
             if (!parked() || !inFront()) { stopTone(); stopGpuTest(); }
@@ -659,7 +748,7 @@ mgu.run({
                 platforms: PLATFORMS.map(p => Object.assign({count: p.builtIn || p.id === 'arcade' ? 1 : counts[p.id] || 0}, p)),
                 game: null};
             if (session) {
-                const f = session.frame, spec = byId[session.kind];
+                const f = session.direct ? session.video : session.frame, spec = byId[session.kind];
                 m.game = {title: session.title, platform: spec.title.toUpperCase(), paused: session.paused,
                     reason: session.reason, detail: session.detail || '', focus: inFront(), arcade: session.arcade,
                     videoIssue: videoIssue(),
@@ -667,7 +756,7 @@ mgu.run({
                     saved: !!session.hasSave, states: !!session.romHash, audio: audio.diagnostics().state,
                     scale: ctx.settings.get('videoScale'), displayMode, gameMenu,
                     audioOn: audioOn(), volume: Number(ctx.settings.get('audioVolume')) || 0,
-                    fps: running ? fps : undefined, videoFps};
+                    fps: running ? fps : undefined, videoFps: session.direct ? fps : videoFps, direct: !!session.direct};
             }
             if (page === PAGE.GAMES) m.list = listOf();
             if (page === PAGE.PADS) m.pads = pads();
@@ -682,7 +771,8 @@ mgu.run({
             server.poll();
             checkSafety();
             if (!session || session.arcade || emulationTimer === null) advanceGame();
-            if (session && !session.arcade && page === PAGE.PLAY && now + 1 >= outputDue) {
+            if (direct && direct.session === session) registerDirect(false);
+            if (session && !session.arcade && !session.direct && page === PAGE.PLAY && now + 1 >= outputDue) {
                 const selected = Number(ctx.settings.get('videoFpsLimit'));
                 const limit = selected === 20 || selected === 30 || selected === 60 ? selected :
                     now < videoBusyUntil || session.average() > session.frameMs ? 20 : 30;

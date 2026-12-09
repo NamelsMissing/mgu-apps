@@ -3,7 +3,9 @@
 const {spawn} = require('child_process');
 
 const HELPER = '/var/opt/mgu-gamestation-retro/current/mgu-gamestation-retro';
-const HEADER = 24, MAX_AUDIO = 4096, MAX_SAVE = 256 * 1024;
+const HEADER = 24, MAX_AUDIO = 4096, MAX_SAVE = 256 * 1024, MAX_DIRECT = 2048;
+// Cores given a file path instead of a piped image: a disc, or a DS cartridge the helper maps.
+const BY_PATH = ['ps1', 'nds'];
 const INPUT = ['b', 'y', 'select', 'start', 'up', 'down', 'left', 'right', 'a', 'x', 'l', 'r'];
 
 function mask(pad, id) {
@@ -51,8 +53,14 @@ class RetroGame {
         this.inputEpoch = this.sentEpoch = 0;
         this.timer = this.deadline = null;
         this.error = '';
-        const disc = id === 'ps1';
-        const child = this.child = spawn(opts.helper || HELPER, [id, disc ? bytes : opts.name], {stdio: ['pipe', 'pipe', 'pipe']});
+        const disc = BY_PATH.includes(id);
+        // Direct video: the helper writes frames to this /dev/shm file and the renderer reads it
+        // itself (no pixels through Node). Without it the helper sends RGBA as before.
+        this.videoFile = opts.videoFile || null;
+        this.video = null;
+        const args = [id, disc ? bytes : opts.name].concat(this.videoFile ? [this.videoFile] : []);
+        const env = Object.assign({}, process.env, opts.env || {});
+        const child = this.child = spawn(opts.helper || HELPER, args, {stdio: ['pipe', 'pipe', 'pipe'], env});
         child.on('error', err => this.fail(err.message));
         child.stdin.on('error', err => {
             if (err.code !== 'EPIPE') this.fail(err.message);
@@ -100,11 +108,12 @@ class RetroGame {
                 this.schedule();
                 continue;
             }
-            if (type !== 2 || !this.sentAt || width > 768 || height > 512 ||
+            const direct = type === 3 && !!this.videoFile;
+            if ((type !== 2 && !direct) || !this.sentAt || width > (direct ? MAX_DIRECT : 768) || height > (direct ? MAX_DIRECT : 512) ||
                 (!!width !== !!height) || samples > MAX_AUDIO || save > MAX_SAVE)
                 throw new Error('Invalid native emulator frame');
-            const pixels = width * height * 4, size = pixels + samples * 4 + save;
-            this.packet = {width, height, pixels, samples, save};
+            const pixels = direct ? 0 : width * height * 4, size = pixels + samples * 4 + save;
+            this.packet = {width, height, pixels, samples, save, direct};
             if (size) {
                 // Preserve the last complete frame while the next packet arrives in chunks.
                 const slot = this.packet.slot = this.bufferIndex ^ 1;
@@ -125,7 +134,11 @@ class RetroGame {
             this.schedule();
             return;
         }
-        if (frame.pixels) {
+        if (frame.direct && frame.width) {
+            const changed = !this.video || this.video.width !== frame.width || this.video.height !== frame.height;
+            this.video = {width: frame.width, height: frame.height};
+            if (this.opts.onVideo) this.opts.onVideo(this.videoFile, frame.width, frame.height, changed);
+        } else if (frame.pixels) {
             this.bufferIndex = frame.slot;
             this.paint(bytes.slice(0, frame.pixels), frame.width, frame.height);
         }
@@ -149,12 +162,20 @@ class RetroGame {
         this.timer = setTimeout(() => {
             this.timer = null;
             if (this.stopped || !this.opts.canRun()) return;
-            const now = Date.now(), pads = this.opts.pads(), input = Buffer.alloc(8);
+            const now = Date.now(), pads = this.opts.pads(), input = Buffer.alloc(this.id === 'nds' ? 16 : 8);
             this.nextDue = this.nextDue && now - this.nextDue < this.frameMs ?
                 this.nextDue + this.frameMs : now + this.frameMs;
             this.sentEpoch = this.inputEpoch;
             input.writeUInt32LE(mask(pads[0], this.id), 0);
             input.writeUInt32LE(mask(pads[1], this.id), 4);
+            if (this.id === 'nds') {
+                // The touch screen as libretro pointer coordinates over the whole picture.
+                const p = this.opts.pointer && this.opts.pointer();
+                const at = v => Math.max(-0x7fff, Math.min(0x7fff, Math.round(v * 0xffff - 0x8000)));
+                input.writeInt16LE(p ? at(p.x) : 0, 8);
+                input.writeInt16LE(p ? at(p.y) : 0, 10);
+                input.writeUInt32LE(p && p.down ? 1 : 0, 12);
+            }
             this.sentAt = now;
             this.deadline = setTimeout(() => this.fail('Native emulator frame timed out'), 750);
             this.child.stdin.write(input);
@@ -177,9 +198,22 @@ class RetroGame {
         this.stopped = true;
         this.releaseInput();
         clearTimeout(this.deadline);
-        this.child.stdin.destroy();
-        this.child.kill('SIGKILL');
+        const child = this.child, file = this.videoFile;
+        const cleanup = () => {
+            if (!file) return;
+            try { require('fs').unlinkSync(file); } catch (_) { /* the helper removed it */ }
+        };
+        if (this.id === 'nds' && child.exitCode === null && !child.killed) {
+            // The DS core writes its cartridge save while unloading: end input, then allow it a moment.
+            const timer = setTimeout(() => { child.kill('SIGKILL'); cleanup(); }, 2000);
+            child.once('close', () => { clearTimeout(timer); cleanup(); });
+            child.stdin.end();
+            return;
+        }
+        child.stdin.destroy();
+        child.kill('SIGKILL');
+        cleanup();
     }
 }
 
-module.exports = {RetroGame, HELPER, mask};
+module.exports = {RetroGame, HELPER, mask, BY_PATH};

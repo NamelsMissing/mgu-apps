@@ -14,6 +14,16 @@ const PAGE = {GAMES: 0, PLAY: 1, PADS: 2, DIAG: 3};
 const TOP = 52, EDGE = 24, FOOT_Y = 452, FOOT_H = 52;
 const LIST_COLS = 2, LIST_ROWS = 3, PAGE_SIZE = LIST_COLS * LIST_ROWS;
 const IMAGE = 71;
+const VIDEO_ID = 75;
+// mgu-render op 19: x y w h radius id, the newest frame of a registered video in that rect.
+function videoOp(cv, id, x, y, w, h) {
+    cv._grow(7);
+    const i = cv.n;
+    cv.u[i] = 19;
+    cv.f[i + 1] = x; cv.f[i + 2] = y; cv.f[i + 3] = w; cv.f[i + 4] = h; cv.f[i + 5] = 0;
+    cv.u[i + 6] = id;
+    cv.n += 7;
+}
 // The game picture: between the two side panels, full page height.
 const SIDE = 300, STAGE = {x: EDGE + SIDE + 16, y: TOP, w: W - 2 * (EDGE + SIDE + 16), h: H - TOP - 12};
 const MODES = {idrive: 'iDrive P1 · CPU P2', phone: 'Phone P1 · CPU P2', phones: 'Two phones', hybrid: 'iDrive P1 · Phone P2'};
@@ -211,7 +221,10 @@ function makeUi(G, colors) {
             exact && cv.place ? cv.place.scale : 1);
         if (g.scale === 'crop') cv.clip(box.x, box.y, box.w, box.h);
         if (g.arcade) a.drawArcade(cv, r.x, r.y, r.w, r.h, true);
+        else if (g.direct && typeof cv._grow === 'function') videoOp(cv, VIDEO_ID, r.x, r.y, r.w, r.h);
         else cv.image(IMAGE, r.x, r.y, r.w, r.h);
+        if (a.pictureRect) a.pictureRect(g.scale === 'crop' ? {x: Math.max(r.x, box.x), y: Math.max(r.y, box.y),
+            w: Math.min(r.w, box.w), h: Math.min(r.h, box.h), full: r} : r);
         if (g.scale === 'crop') cv.noclip();
     }
 

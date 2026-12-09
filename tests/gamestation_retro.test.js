@@ -1,10 +1,12 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const {spawnSync} = require('child_process');
 const {RetroGame, mask} = require('../apps/mgu_gamestation/retro_core');
-const {validRom, maxRom, byId} = require('../apps/mgu_gamestation/core_registry');
+const {validRom, maxRom, byId, validNdsHeader} = require('../apps/mgu_gamestation/core_registry');
 const worker = path.join(__dirname, '../native/gamestation-retro/mgu-gamestation-retro');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -42,6 +44,55 @@ function fixtures() {
     ngp.writeUInt32LE(0x200100, 0x1c);
     Buffer.from('68fe', 'hex').copy(ngp, 0x100);
     return {gba, a26, a78, pce, vb, ws, ngp};
+}
+
+// tests/fixtures/gamestation_nds_test.c: a scrolling gradient on the top screen (original program).
+const NDS_ARM9 = '04d09fe5010000ebfeffffea00003f02090da0e30310a0e30690a0e3ff80a0e300c0a0e300e0a0e3010380e3021981e3' +
+    '019389e37f8c88e3c41080e58010a0e30010c0e50103a0e30218a0e3001080e5ffa00ce2b020d9e1c00052e3fcffff1a0030a0e3' +
+    '1a25a0e30e50a0e10560a0e10070a0e30240a0e11f1006e21f0b07e2807087e2016086e2810280e1020957e3010080e13e0e20e2' +
+    'b200c4e0f5ffff1a013083e2015085e2022c82e2c00053e3edffff1aff001ee30300000a1a25a0e3b280c2e001a05ae2fcffff1a' +
+    'b000d9e1c00050e3fcffff0a01c08ce201e08ee2daffffea';
+function ndsFixture() {
+    const arm9 = Buffer.from(NDS_ARM9, 'hex'), o9 = 0x200, o7 = 0x400, rom = Buffer.alloc(0x20000);
+    rom.write('GSTEST', 0, 'ascii');
+    rom.write('GSTS00', 12, 'ascii');
+    [o9, 0x02000000, 0x02000000, arm9.length, o7, 0x037f8000, 0x037f8000, 4].forEach((v, i) => rom.writeUInt32LE(v, 0x20 + i * 4));
+    rom.writeUInt32LE(o7 + 0x200, 0x80);
+    rom.writeUInt32LE(0x4000, 0x84);
+    rom.writeUInt16LE(require('../apps/mgu_gamestation/core_registry').ndsHeaderCrc(rom), 0x15e);
+    arm9.copy(rom, o9);
+    rom.writeUInt32LE(0xeafffffe, o7);                       // ARM7: b .
+    return rom;
+}
+
+/** Run a native core with direct video: frames go to /dev/shm, none through the pipe. */
+function playDirect(id, source, options) {
+    const file = '/dev/shm/mgu-video-gstest-' + process.pid + '-' + id;
+    try { fs.unlinkSync(file); } catch (_) { /* none */ }
+    let game, frames = 0, painted = 0, video = null;
+    return new Promise((resolve, reject) => {
+        game = new RetroGame(id, source, () => { painted++; }, Object.assign({
+            name: 'test.' + id, helper: worker, videoFile: file, canRun: () => true, pads: () => [{a: true}, {}],
+            onError: message => reject(new Error(id + ': ' + message)),
+            onVideo: (f, w, h) => { video = {file: f, w, h}; },
+            onFrame: () => {
+                if (++frames < 30) return;
+                try {
+                    const head = Buffer.alloc(64), fd = fs.openSync(file, 'r');
+                    fs.readSync(fd, head, 0, 64, 0);
+                    const w = head.readUInt32LE(8), h = head.readUInt32LE(12), slot = head.readUInt32LE(20);
+                    const y = Buffer.alloc(w * h);
+                    fs.readSync(fd, y, 0, y.length, 64 + slot * (w * h * 3 / 2));
+                    fs.closeSync(fd);
+                    resolve({painted, video, head: Array.from({length: 10}, (_, i) => head.readUInt32LE(i * 4)), y, file});
+                } catch (err) { reject(err); }
+            },
+        }, options));
+        game.tick();
+    }).then(result => {
+        game.stop();
+        return wait(game.id === 'nds' ? 2500 : 100).then(() => Object.assign(result, {removed: !fs.existsSync(file)}));
+    }, error => { game.stop(); throw error; });
 }
 
 function nesBattery(mapper) {
@@ -136,7 +187,41 @@ async function test() {
         if (id === 'a26') assert.ok(result.sound, 'Atari program wrote TIA sound registers');
         console.log('ok: experimental core ' + id + ', RGBA, PCM, pause/resume');
     }
+    if (process.platform !== 'linux' || process.arch !== 'x64') return;
+    // Direct video: GBA 240 x 160 enlarged 4x into an I420 ring the renderer reads itself.
+    const gba = await playDirect('gba', roms.gba);
+    assert.strictEqual(gba.painted, 0, 'no RGBA through Node');
+    assert.deepStrictEqual([gba.video.w, gba.video.h], [960, 640]);
+    assert.deepStrictEqual(gba.head.slice(0, 4), [0x4656474d, 1, 960, 640]);
+    assert.ok(gba.head[4] >= 30 && gba.head[6] === 3 && gba.head[8] === 1, 'sequence, 3 slots, full range');
+    assert.ok(gba.removed, 'frame file removed on quit');
+    console.log('ok: direct video GBA 960x640 I420 ring, no pixels through the app');
+    // Nintendo DS: melonDS (JIT, FreeBIOS, direct boot) with the touch request and both layouts.
+    const nds = ndsFixture();
+    assert.ok(validNdsHeader(nds.slice(0, 0x200), nds.length));
+    const broken = Buffer.from(nds); broken[0x20] ^= 1;
+    assert.ok(!validNdsHeader(broken.slice(0, 0x200), broken.length), 'header CRC checked');
+    if (!fs.existsSync(path.join(path.dirname(worker), 'nds.so'))) return;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gs-nds-'));
+    const rom = path.join(dir, 'GS_Test.nds');
+    fs.writeFileSync(rom, nds);
+    try {
+        for (const [layout, size] of [['Left/Right', [1536, 576]], ['Top/Bottom', [512, 768]]]) {
+            let touched = 0;
+            const ds = await playDirect('nds', rom, {name: 'GS_Test.nds', pointer: () => { touched++; return {x: 0.75, y: 0.5, down: true}; },
+                env: {GS_SAVE_DIR: dir, GS_SYSTEM_DIR: dir, GS_NDS_LAYOUT: layout}});
+            assert.deepStrictEqual([ds.video.w, ds.video.h], size, layout);
+            assert.ok(touched >= 30, 'touch state sent with every frame');
+            const top = ds.y.slice(0, size[0] / (layout === 'Left/Right' ? 2 : 1));
+            assert.ok(new Set(top).size > 8, 'top screen shows the gradient');
+            assert.ok(ds.removed, 'DS helper exits on its own and removes its frame file');
+        }
+        console.log('ok: Nintendo DS melonDS, side-by-side 1536x576 and stacked 512x768 direct video, touch input');
+    } finally {
+        fs.readdirSync(dir).forEach(n => fs.unlinkSync(path.join(dir, n)));
+        fs.rmdirSync(dir);
+    }
 }
 
 if (require.main === module) test().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = {fixtures, nesBattery, play};
+module.exports = {fixtures, nesBattery, play, ndsFixture, playDirect};

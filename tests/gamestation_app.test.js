@@ -79,7 +79,7 @@ function testLibrary() {
         fs.writeFileSync(path.join(dir, 'roms', 'nes', ' old.nes'), nesRom());
         assert.deepStrictEqual(lib.list('nes').map(g => g.name), ['alpha game.nes', ' old.nes', 'Zeta.nes'].sort((a, b) =>
             title(a).toLowerCase().localeCompare(title(b).toLowerCase())));
-        assert.deepStrictEqual(lib.counts(), {nes: 3, snes: 0, gb: 0, chip8: 0, sms: 0, gg: 0, genesis: 0, gba: 0, a26: 0, a78: 0, pce: 0, vb: 0, ws: 0, ngp: 0, ps1: 0});
+        assert.deepStrictEqual(lib.counts(), {nes: 3, snes: 0, gb: 0, chip8: 0, sms: 0, gg: 0, genesis: 0, gba: 0, a26: 0, a78: 0, pce: 0, vb: 0, ws: 0, ngp: 0, ps1: 0, nds: 0});
         // saves: written only when changed, atomically
         assert.strictEqual(lib.loadSave('nes', 'Zeta.nes'), null);
         assert.strictEqual(lib.store('nes', 'Zeta.nes', Buffer.from([1, 2, 3])), true);
@@ -487,6 +487,7 @@ async function testApp() {
             isVisible: () => visible, hasFocus: () => focus, image: (n, cv) => { frame = cv; return Promise.resolve(); }},
         onTab: fn => { hooks.tab = fn; },
         onTap: fn => { hooks.tap = fn; },
+        onTouch: fn => { hooks.touch = fn; },
         canvas: (w, h) => { const r = new Recorder(w, h, {textScale: 1}); r.reset(); return r; },
         loop: (name, fps, fn) => { tick = fn; },
     };
@@ -495,9 +496,10 @@ async function testApp() {
     const parked = () => speed({speedVehicleCentreOfGravity: 0});
     const native = require(path.join(APP, 'retro_core'));
     const original = native.RetroGame;
-    let nativeFrames = 0;
+    let nativeFrames = 0, nativeOptions = null;
     native.RetroGame = class extends original {
         constructor(id, bytes, output, options) {
+            nativeOptions = options;
             super(id, bytes, output, Object.assign({}, options, {
                 helper: path.join(APP, '../../native/gamestation-retro/mgu-gamestation-retro'),
                 onFrame(block, duration) { nativeFrames++; options.onFrame(block, duration); },
@@ -606,7 +608,7 @@ async function testApp() {
         assert.ok(keys().includes('GAME_0'), 'quit returns straight to library');
         ctx.settings.set('gameDisplayMode', 'standard');
         lib.add('chip8', 'Key.ch8', Buffer.from('1200', 'hex'));
-        hooks.tab(PAGE.GAMES); press('PLATFORM_4'); press('GAME_0');
+        hooks.tab(PAGE.GAMES); press('PLATFORM_' + PLATFORMS.findIndex(p => p.id === 'chip8')); press('GAME_0');
         clicks.BTN_DIAG();
         assert.ok(keys().includes('STATE_SAVE'), 'state slots are available for the CHIP-8 core');
         press('STATE_SLOT'); press('STATE_SAVE'); press('STATE_LOAD');
@@ -645,6 +647,46 @@ async function testApp() {
             for (let i = 0; i < 100 && nativeFrames === held; i++) await new Promise(r => setTimeout(r, 15));
             assert.ok(nativeFrames > held, 'native emulator resumes after verified standstill');
             press('QUIT');
+
+            // Direct video with a renderer that offers video frames: a DS game, its touch screen.
+            const nds = path.join(APP, '../../native/gamestation-retro/nds.so');
+            if (fs.existsSync(nds)) {
+                const writes = [];
+                ctx.display.gpu = {ready: true, native: true, info: {video: true, pixmaps: true}, imageUnavailable: () => '',
+                    imageStats: {submitted: 0, deferred: 0, error: ''}, sent: {image: new Map()}, dropImage() {},
+                    _write(b) { writes.push(Buffer.from(b)); return true; }};
+                ctx.display.active = () => true;
+                const {ndsFixture} = require('./gamestation_retro.test');
+                fs.mkdirSync(path.join(dir, 'roms', 'nds'), {recursive: true});
+                fs.writeFileSync(path.join(dir, 'roms', 'nds', 'GS_Test.nds'), ndsFixture());
+                hooks.tab(PAGE.GAMES);
+                press('PLATFORM_' + PLATFORMS.findIndex(p => p.id === 'nds'));
+                press('GAME_0');
+                const start = nativeFrames;
+                for (let i = 0; i < 200 && nativeFrames < start + 10; i++) { tick(); await new Promise(r => setTimeout(r, 15)); }
+                assert.ok(nativeFrames >= start + 10, 'DS core runs through the GameStation UI');
+                const video = writes.find(b => b.readUInt32LE(0) === 13);
+                assert.ok(video && video.readUInt32LE(8) === 75 && /^\/dev\/shm\/mgu-video-gs-/.test(video.toString('utf8', 12).replace(/\0+$/, '')),
+                    'video file registered with the renderer');
+                const file = video.toString('utf8', 12).replace(/\0+$/, '');
+                assert.ok(fs.existsSync(file));
+                tick();
+                let op = -1;
+                for (let i = 0; i + 6 < frame.n; i++) if (frame.u[i] === 19 && frame.u[i + 6] === 75) { op = i; break; }
+                assert.ok(op >= 0, 'the picture is drawn with op 19 from the video, not an RGBA image');
+                const r = {x: frame.f[op + 1], y: frame.f[op + 2], w: frame.f[op + 3], h: frame.f[op + 4]};
+                assert.ok(Math.abs(r.w / r.h - 1536 / 576) < 0.01, 'side-by-side DS picture keeps its aspect');
+                hooks.touch(1, r.x + r.w * 0.75, r.y + r.h * 0.5);
+                let p = nativeOptions.pointer();
+                assert.ok(p.down && Math.abs(p.x - 0.75) < 0.01 && Math.abs(p.y - 0.5) < 0.01, 'touch on the picture is the stylus');
+                hooks.touch(3, r.x + r.w * 0.75, r.y + r.h * 0.5);
+                assert.ok(!nativeOptions.pointer().down, 'stylus lifted');
+                press('QUIT');
+                assert.ok(writes.some(b => b.readUInt32LE(0) === 14 && b.readUInt32LE(8) === 75), 'video dropped on quit');
+                for (let i = 0; i < 200 && fs.existsSync(file); i++) await new Promise(r => setTimeout(r, 15));
+                assert.ok(!fs.existsSync(file), 'frame file removed after quit');
+                delete ctx.display.gpu; delete ctx.display.active;
+            }
         }
     } finally {
         native.RetroGame = original;

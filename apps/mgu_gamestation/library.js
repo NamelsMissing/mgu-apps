@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const {consoles: CONSOLES, extensions: EXTENSIONS, MAX_ROM, maxRom, byId, validRom} = require('./core_registry');
+const {consoles: CONSOLES, extensions: EXTENSIONS, MAX_ROM, maxRom, byId, validRom, validNdsHeader} = require('./core_registry');
 
 const MAX_STATE = 24 * 1024;
 const MAX_SAVE = 256 * 1024;
@@ -42,10 +42,18 @@ function writeAtomic(file, data, createOnly) {
     }
 }
 
-function checkDisc(file, name) {
+function checkDisc(file, name, kind) {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
         const stat = fs.fstatSync(fd);
+        if (kind === 'nds') {
+            const header = Buffer.alloc(0x200);
+            if (stat.isFile() && stat.size <= maxRom('nds') && fs.readSync(fd, header, 0, 0x200, 0) === 0x200 &&
+                validNdsHeader(header, stat.size)) return;
+            const error = new Error('Use a Nintendo DS cartridge image (.nds) with a valid header.');
+            error.code = 'INVALID_DISC';
+            throw error;
+        }
         if (stat.isFile() && stat.size <= maxRom('ps1')) {
             const header = Buffer.alloc(16);
             if (name.toLowerCase().endsWith('.chd')) {
@@ -70,7 +78,11 @@ class Library {
         this.state = this.readState();
     }
     romDir(kind) { return path.join(this.dir, 'roms', kind); }
-    saveFile(kind, name) { return path.join(this.dir, 'saves', kind, safeName(name) + '.sav'); }
+    saveFile(kind, name) {
+        // Cores that write their own save use the ROM name without its extension (melonDS: Game.sav).
+        const base = byId[kind] && byId[kind].coreSaves ? safeName(name).replace(/\.[A-Za-z0-9]{2,4}$/, '') : safeName(name);
+        return path.join(this.dir, 'saves', kind, base + '.sav');
+    }
 
     /** Games of one console, sorted by title: [{kind, name, title, size, saved}]. */
     list(kind) {
@@ -104,7 +116,7 @@ class Library {
         if (!this.has(kind, name)) throw new Error('Game not found');
         const file = path.resolve(this.romDir(kind), name);
         if (byId[kind].disc) {
-            checkDisc(file, name);
+            checkDisc(file, name, kind);
             return file;
         }
         const bytes = fs.readFileSync(file);
@@ -134,7 +146,7 @@ class Library {
         return {
             stream,
             publish() {
-                checkDisc(tmp, name);
+                checkDisc(tmp, name, kind);
                 if (replace) fs.renameSync(tmp, file);
                 else fs.linkSync(tmp, file);
             },
