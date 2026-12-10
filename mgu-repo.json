@@ -423,7 +423,7 @@
     {
       "id": "equalizer",
       "kind": "app",
-      "title": "Equalizer DSP (experimental)",
+      "title": "Equalizer DSP",
       "version": "0.5.0",
       "path": "apps/equalizer",
       "icon": "icon.png",
