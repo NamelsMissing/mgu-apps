@@ -74,8 +74,8 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
-| [**GameStation**](apps/mgu_gamestation/README.md) | **0.8.1** | Stable | Offline retro games and the original Mineworks Tycoon, GPU fullscreen, dedicated-route game audio, native NES, experimental PlayStation support, and iDrive or phone controls. Individual cores and audio routes may still need vehicle validation. |
-| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.3.3** | Experimental | Local videos and YouTube links using the head-unit playback tool, optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. |
+| [**GameStation**](apps/mgu_gamestation/README.md) | **0.9.1** | Stable | Parked-only offline retro games and Mineworks Tycoon, GPU fullscreen, direct native video with fallback, dedicated-route game audio, native NES, experimental PlayStation and Nintendo DS (melonDS), iDrive or phone controls including phone-paired Bluetooth gamepads. Individual cores, performance and audio routes may still need vehicle validation. |
+| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.3.3** | Experimental | Local videos and YouTube links with Store-installed FFmpeg and yt-dlp (integrated QuickJS-ng), optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. New decoder and YouTube runtime still need vehicle validation. |
 
 ### Sound
 
@@ -102,14 +102,14 @@ Use lighting effects only while safely parked in P on private ground, with nobod
 
 ### Background components installed with apps
 
-The same [store catalog](mgu-repo.json) lists **16 apps** and **10 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
+The same [store catalog](mgu-repo.json) lists **15 apps** and **12 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
 
 | Helper | Version | Used by |
 | --- | --- | --- |
 | `mgu-equalizer-dsp` | **0.4.2** | Equalizer DSP, Video Hub, Audio Diagnostics and Active Sound (CarPlay mix) |
 | `mgu-game-net` | **0.1.0** | GameStation phone controllers |
 | `mgu-gamestation-audio` | **0.2.0** | On-demand GameStation ALSA PCM output |
-| `mgu-gamestation-retro` | **0.3.0** | On-demand GameStation native cartridge and disc cores |
+| `mgu-gamestation-retro` | **0.4.0** | On-demand GameStation native cartridge and disc cores, including melonDS and direct video |
 | `mgu-gif-net` | **0.1.0** | GIF Home phone management |
 | `mgu-light-net` | **0.1.0** | Light Show phone remote |
 | `mgu-phone-bridge` | **0.1.6** | Phone Terminal |
