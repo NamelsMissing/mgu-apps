@@ -105,7 +105,7 @@ The same [store catalog](mgu-repo.json) lists **14 apps** and **12 native helper
 
 | Helper | Version | Used by |
 | --- | --- | --- |
-| `mgu-equalizer-dsp` | **0.4.2** | Equalizer DSP, Video Hub and Active Sound (CarPlay mix) |
+| `mgu-equalizer-dsp` | **0.4.2** | Equalizer DSP, Video Hub, Active Sound (CarPlay mix) and Audio Diagnostics (beta) |
 | `mgu-game-net` | **0.1.0** | GameStation phone controllers |
 | `mgu-gamestation-audio` | **0.2.0** | On-demand GameStation ALSA PCM output |
 | `mgu-gamestation-retro` | **0.5.0** | On-demand GameStation native cartridge and disc cores, including melonDS, ParaLLEl N64, Supafaust, Gambatte, BlastEm and direct video |
@@ -127,6 +127,7 @@ These apps are **not** in the main MGU Store catalog. Add the linked repository 
 | App | Location | Note |
 | --- | --- | --- |
 | [**Blitzer Status**](https://github.com/NamelsMissing/mgu-apps-beta/tree/main/apps/blitzer_status) | [MGU Apps Beta](https://github.com/NamelsMissing/mgu-apps-beta) | Version **0.1.0**. Receives iPhone Shortcuts foreground open/close events and optionally shows the last report in the cluster map window. Its companion phone-port tool moved with it. This does **not** prove Blitzer.de's background mode is running. |
+| [**Audio Diagnostics**](https://github.com/NamelsMissing/mgu-apps-beta/tree/main/apps/mgu_audio_diagnostics) | [MGU Apps Beta](https://github.com/NamelsMissing/mgu-apps-beta) | Version **0.1.3**. Read-only CarPlay, AudioManager, SmartX, ALSA and PCM diagnostics; requires shared renderer, input gate and Equalizer PCM DSP. |
 | [**GameSnacks**](https://github.com/NamelsMissing/mgu-apps-beta/tree/main/apps/mgu_gamesnacks) | [MGU Apps Beta](https://github.com/NamelsMissing/mgu-apps-beta) | Version **0.2.0**. Parked-only mini-games and optional web mirror. |
 | [**Vehicle Data**](https://github.com/NamelsMissing/mgu-chatgpt-bridge/tree/main/apps/vehicle_data) | [BMW AI / MGU ChatGPT Bridge](https://github.com/NamelsMissing/mgu-chatgpt-bridge) | Vehicle mileage, service information and related BMW AI integration. |
 
