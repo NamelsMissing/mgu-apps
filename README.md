@@ -82,7 +82,6 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**Equalizer DSP**](apps/equalizer/README.md) | **0.5.0** | Stable | Parametric 15-band EQ with peaking and shelving filters, CarPlay live EQ, BMW sound controls and saved presets. |
-| [**Audio Diagnostics**](apps/mgu_audio_diagnostics/README.md) | **0.1.3** | Stable / read-only | Displays CarPlay process metadata, AudioManager routes, SmartX, ALSA, and PCM client diagnostics. |
 | [**Active Sound**](apps/active_sound/README.md) | **0.6.5** | Stable | Active sound design: 21 synthesized engine sounds (inline-6, V8, V10, V12, rotary, boxer, six diesels incl. big rig with engine brake, electric, turbine) following real rpm and torque; subtle factory-ASD character by default; exhaust pipe model with stereo banks, each tunable (pops, bangs, bass, rasp, resonance, turbo, blow-off, engine brake ...). Plays on the phone via QR code (mixes with music; through CarPlay/Bluetooth; needs **Active Sound Phone Port**), **mixed into the CarPlay music on the head unit** (0.6.0, through the Equalizer's CarPlay filter; needs **Equalizer PCM DSP** 0.4.2 and the CarPlay switch in the Equalizer app), or through BMW's app channels OapGenericOverlay/OapGenericInterrupt (test; the car mutes them while CarPlay plays) or a free BMW media source (needs **Active Sound PCM Output**). |
 
 ### Exterior lighting
@@ -102,11 +101,11 @@ Use lighting effects only while safely parked in P on private ground, with nobod
 
 ### Background components installed with apps
 
-The same [store catalog](mgu-repo.json) lists **15 apps** and **12 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
+The same [store catalog](mgu-repo.json) lists **14 apps** and **12 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
 
 | Helper | Version | Used by |
 | --- | --- | --- |
-| `mgu-equalizer-dsp` | **0.4.2** | Equalizer DSP, Video Hub, Audio Diagnostics and Active Sound (CarPlay mix) |
+| `mgu-equalizer-dsp` | **0.4.2** | Equalizer DSP, Video Hub and Active Sound (CarPlay mix) |
 | `mgu-game-net` | **0.1.0** | GameStation phone controllers |
 | `mgu-gamestation-audio` | **0.2.0** | On-demand GameStation ALSA PCM output |
 | `mgu-gamestation-retro` | **0.5.0** | On-demand GameStation native cartridge and disc cores, including melonDS, ParaLLEl N64, Supafaust, Gambatte, BlastEm and direct video |
