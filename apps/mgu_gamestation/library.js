@@ -8,10 +8,11 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const {consoles: CONSOLES, extensions: EXTENSIONS, MAX_ROM, maxRom, byId, validRom, validNdsHeader} = require('./core_registry');
+const {consoles: CONSOLES, extensions: EXTENSIONS, MAX_ROM, maxRom, byId, validRom, validNdsHeader, validN64Header} =
+    require('./core_registry');
 
 const MAX_STATE = 24 * 1024;
-const MAX_SAVE = 256 * 1024;
+const MAX_SAVE = 512 * 1024;
 
 function mkdir(p) { try { fs.mkdirSync(p); } catch (e) { if (e.code !== 'EEXIST') throw e; } }
 /** A file name that is safe on the head unit's file system (no folders, no hidden files). */
@@ -46,6 +47,13 @@ function checkDisc(file, name, kind) {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
         const stat = fs.fstatSync(fd);
+        if (kind === 'n64') {
+            const header = Buffer.alloc(0x40);
+            if (stat.isFile() && fs.readSync(fd, header, 0, 0x40, 0) === 0x40 && validN64Header(header, stat.size)) return;
+            const error = new Error('Use a Nintendo 64 cartridge image (.z64, .n64 or .v64).');
+            error.code = 'INVALID_DISC';
+            throw error;
+        }
         if (kind === 'nds') {
             const header = Buffer.alloc(0x200);
             if (stat.isFile() && stat.size <= maxRom('nds') && fs.readSync(fd, header, 0, 0x200, 0) === 0x200 &&

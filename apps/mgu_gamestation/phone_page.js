@@ -5,7 +5,7 @@
 // The page is a gamepad (works upright and sideways) plus a Games panel to add and
 // delete games. Plain ES5 in the browser: older phones and in-car browsers work too.
 const {platforms, extensions, byId} = require('./core_registry');
-const {padKeys} = require('./gamepad_map');
+const {padKeys, padAxes} = require('./gamepad_map');
 const CM = require('./covers_match');
 const coverCode = ['coverStem', 'coverFileName', 'coverKey', 'coverTags', 'coverBest', 'coverUrl', 'coverIndexUrl', 'coverIndex']
     .map(n => 'var ' + n + '=' + CM[n].toString() + ';').join('\n') + '\nvar COVER_REPOS=' + JSON.stringify(CM.COVER_REPOS) + ';';
@@ -16,6 +16,7 @@ const suffix = romTypes.reduce((out, id) => {
     return out;
 }, {});
 const buttons = platforms.reduce((out, p) => Object.assign(out, {[p.id]: p.buttons}), {});
+const analog = platforms.filter(p => p.analog).map(p => p.id);
 const hexButtons = byId.chip8.buttons.map(key => '<button class="key hex" data-key="' + key + '">' +
     key[1].toUpperCase() + '</button>').join('');
 
@@ -121,7 +122,7 @@ $('player').textContent=String(player);if(player===2)document.body.className='p2
 var NAMES=${JSON.stringify(names)},EXT=${JSON.stringify(suffix)},BUTTONS=${JSON.stringify(buttons)};
 function api(path){return path+(path.indexOf('?')<0?'?':'&')+'t='+encodeURIComponent(token)}
 function send(obj){if(ws&&ws.readyState===1)ws.send(JSON.stringify(obj))}
-function sendKeys(){var all={},k;for(k in keys)if(keys[k])all[k]=true;for(k in pad.keys)all[k]=true;send({type:'buttons',keys:Object.keys(all)})}
+function sendKeys(){var all={},k,m;for(k in keys)if(keys[k])all[k]=true;for(k in pad.keys)all[k]=true;m={type:'buttons',keys:Object.keys(all)};if(pad.axes)m.axes=pad.axes;send(m)}
 function setKey(k,v){if(!!keys[k]===v)return;keys[k]=v;if(v&&buzz)navigator.vibrate(8);sendKeys()}
 function release(){keys={};Array.prototype.forEach.call(document.querySelectorAll('.down,.glow.on'),function(el){el.classList.remove('down');el.classList.remove('on')});sendKeys()}
 function show(){var s=$('status'),p=$('pause'),n=$('now');
@@ -145,7 +146,10 @@ function show(){var s=$('status'),p=$('pause'),n=$('now');
   if(state.kind==='ps1'){
    var labels={a:'✕',b:'○',x:'△',y:'□',l:'L1',r:'R1'};
    if(labels[key])el.textContent=labels[key]
-  }});
+  }
+  if(key==='l2')el.textContent=state.kind==='n64'?'Z':'L2';
+  var second={rUp:'↑',rDown:'↓',rLeft:'←',rRight:'→'};if(second[key])el.textContent=(state.kind==='n64'?'C':'')+second[key];
+  });
  $('pad').classList.toggle('playstation',state.kind==='ps1');
  $('secondpad').hidden=!play||allowed.indexOf('rUp')<0;
  $('dpad').hidden=!play||allowed.indexOf('up')<0;$('hexpad').hidden=!play||state.kind!=='chip8';
@@ -238,14 +242,15 @@ $('log').addEventListener('click',function(){
  }).catch(function(e){$('diag-log').value=e.message;$('diag-log').hidden=false})
 });
 // Bluetooth/USB controller paired with this phone: the browser's Gamepad API (shown after a first button press).
-var padKeys=${padKeys.toString()};
+var padKeys=${padKeys.toString()},padAxes=${padAxes.toString()},ANALOG=${JSON.stringify(analog)};
 function pollPad(){var list=[],g=null,i,next={},id='',k,changed=false;
  try{list=navigator.getGamepads?navigator.getGamepads():[]}catch(_){list=[]}
  for(i=0;i<list.length;i++)if(list[i]&&list[i].connected){g=list[i];break}
  if(g){id=g.id;var allowed=BUTTONS[state.kind]||[],all=padKeys(state.kind,g.buttons,g.axes);
   for(k in all)if(allowed.indexOf(k)>=0)next[k]=true;
+  var ax=ANALOG.indexOf(state.kind)>=0?padAxes(g.axes):null;if(String(ax)!==String(pad.axes)){pad.axes=ax;changed=true}
   var home=!!g.buttons[16]&&g.buttons[16].pressed;if(home&&!pad.home)send({type:'gameMenu'});pad.home=home}
- if(state.paused||state.moving||$('games').className==='open')next={};
+ if(state.paused||state.moving||$('games').className==='open'){next={};if(pad.axes){pad.axes=null;changed=true}}
  for(k in next)if(!pad.keys[k])changed=true;for(k in pad.keys)if(!next[k])changed=true;
  pad.keys=next;if(changed){if(buzz&&Object.keys(next).length)navigator.vibrate(4);sendKeys()}
  if(id!==pad.id){pad.id=id;var c=$('pad-ctl');c.hidden=!id;c.title=id;if(id)$('hint').textContent='Controller: '+id+'. Keep this page open with the screen on.'}

@@ -12,8 +12,10 @@ const SECOND_PAD = ['rUp', 'rDown', 'rLeft', 'rRight'];
 const LIBRETRO_CORES = {
     gba: 'gpSP 5819380', a26: 'Stella 2014 7d1361e', a78: 'ProSystem 8a88014', pce: 'Beetle PCE Fast 4cf066e',
     vb: 'Beetle VB d5ae54c', ws: 'Beetle WonderSwan 4b01295', ngp: 'Beetle NGP a50d5ac', ps1: 'PCSX ReARMed 0f544ce',
-    nds: 'melonDS 4081e83',
+    nds: 'melonDS 4081e83', n64: 'ParaLLEl N64 df52ac4 (Angrylion)',
 };
+// Native cores tried before the bundled JavaScript ones (GameStation Retro Cores 0.5.0).
+const NATIVE_FIRST = {snes: ['snes', 'Supafaust 642d1d1'], gb: ['gb', 'Gambatte b14881d'], genesis: ['md', 'BlastEm b910633']};
 
 function native(id, short, title, extensions, players, buttons, validate, options) {
     return Object.assign({id, core: LIBRETRO_CORES[id] + ' / Native', short, title, tag: short, extensions, players, buttons, validate,
@@ -38,17 +40,41 @@ function createNes(bytes, paint, options) {
     return new (require('./nes_core').NesGame)(bytes, paint, opts);
 }
 
+/** The native core for snes/gb/genesis when the Retro Cores tool has it, else the JavaScript core. */
+function preferNative(kind, js) {
+    return (bytes, paint, options) => {
+        const opts = options || {}, native = NATIVE_FIRST[kind][0];
+        if (!opts.preferJs && opts.canRun && process.platform === 'linux' && process.arch === 'x64') {
+            const retro = require('./retro_core');
+            const helper = opts.helper || retro.HELPER;
+            try {
+                fs.accessSync(helper, fs.constants.X_OK);
+                fs.accessSync(path.join(path.dirname(helper), native + '.so'), fs.constants.R_OK);
+                return new retro.RetroGame(native, bytes, paint, opts);
+            } catch (_) { /* optional native component absent or unavailable */ }
+        }
+        return js(bytes, paint, opts);
+    };
+}
+
+/** N64 cartridge header in any of the three byte orders (.z64 big endian, .v64 byte-swapped, .n64 little endian). */
+function validN64Header(header, size) {
+    if (header.length < 0x40 || size < 0x101000 || size > 64 * 1024 * 1024) return false;
+    const magic = header.readUInt32BE(0);
+    return magic === 0x80371240 || magic === 0x37804012 || magic === 0x40123780;
+}
+
 const platforms = [
     {id: 'nes', core: 'nes-js / JS (vendored)', short: 'NES', title: 'Nintendo', tag: 'NES', extensions: ['.nes'],
         create: createNes, players: 2, buttons: STANDARD,
         video: [256, 240], audio: 'mono', battery: true,
         validate: validNes},
-    {id: 'snes', core: 'jssnes / JS (vendored)', short: 'SNES', title: 'Super Nintendo', tag: 'SNES', extensions: ['.sfc', '.smc'],
-        create: (...args) => new (require('./snes_core').SnesGame)(...args), players: 2,
+    {id: 'snes', core: 'jssnes / JS (vendored)', nativeCore: NATIVE_FIRST.snes[1] + ' / Native', short: 'SNES', title: 'Super Nintendo', tag: 'SNES', extensions: ['.sfc', '.smc'],
+        create: preferNative('snes', (...args) => new (require('./snes_core').SnesGame)(...args)), players: 2,
         buttons: STANDARD.concat(['x', 'y', 'l', 'r']), video: [512, 208], audio: 'stereo', battery: true,
         validate: bytes => bytes.length >= 0x8000 && [0, 512].includes(bytes.length % 1024)},
-    {id: 'gb', core: 'Serverboy / JS (vendored)', short: 'GAME BOY', title: 'Game Boy / Color', tag: 'GB', extensions: ['.gb', '.gbc'],
-        create: (...args) => new (require('./gb_core').GameBoyGame)(...args), players: 1, buttons: STANDARD,
+    {id: 'gb', core: 'Serverboy / JS (vendored)', nativeCore: NATIVE_FIRST.gb[1] + ' / Native', short: 'GAME BOY', title: 'Game Boy / Color', tag: 'GB', extensions: ['.gb', '.gbc'],
+        create: preferNative('gb', (...args) => new (require('./gb_core').GameBoyGame)(...args)), players: 1, buttons: STANDARD,
         video: [160, 144], audio: 'stereo', battery: true, validate: bytes => bytes.length >= 0x8000 && bytes.length % 0x4000 === 0},
     {id: 'arcade', core: 'Pong / JS (built-in)', short: 'ARCADE', title: 'Built-in games', tag: 'ARC', extensions: [],
         create: (_, __, options) => new (require('./arcade').Pong)(options), players: 2, audio: 'mono', buttons: ['up', 'down']},
@@ -67,8 +93,8 @@ const platforms = [
         create: (...args) => new (require('./sega_core').SegaGame)(...args), players: 1,
         buttons: DIRECTIONS.concat(['a', 'b', 'start']), video: [160, 144], audio: 'stereo',
         experimental: true, validate: bytes => validSega(bytes, [5, 6, 7])},
-    {id: 'genesis', core: 'mdcore 0.1.0 / Wasm', short: 'MEGA DRIVE', title: 'Sega Mega Drive / Genesis', tag: 'MD', extensions: ['.md', '.gen'],
-        create: (...args) => new (require('./genesis_core').GenesisGame)(...args), players: 2,
+    {id: 'genesis', core: 'mdcore 0.1.0 / Wasm', nativeCore: NATIVE_FIRST.genesis[1] + ' / Native', short: 'MEGA DRIVE', title: 'Sega Mega Drive / Genesis', tag: 'MD', extensions: ['.md', '.gen'],
+        create: preferNative('genesis', (...args) => new (require('./genesis_core').GenesisGame)(...args)), players: 2,
         buttons: DIRECTIONS.concat(['a', 'b', 'c', 'start']), video: [320, 240], audio: 'stereo', battery: true,
         experimental: true, validate: bytes => bytes.length >= 0x200 && bytes.length % 2 === 0 &&
             /^SEGA (MEGA DRIVE|GENESIS)/.test(bytes.toString('ascii', 0x100, 0x110))},
@@ -96,6 +122,11 @@ const platforms = [
     // The core keeps its own cartridge save file; touch comes from the screen or a phone.
     native('nds', 'NINTENDO DS', 'Nintendo DS', ['.nds'], 1, STANDARD.concat(['x', 'y', 'l', 'r']), null,
         {tag: 'NDS', disc: true, touch: true, direct: true, coreSaves: true, maxRom: 512 * 1024 * 1024}),
+    // N64: software RDP (no GPU). Mapped from disk like a DS cartridge; the stick comes from a
+    // controller's analog stick or the D-pad, C buttons from the right stick or the second pad.
+    native('n64', 'NINTENDO 64', 'Nintendo 64', ['.z64', '.n64', '.v64'], 2,
+        DIRECTIONS.concat(['a', 'b', 'start', 'l', 'r', 'l2'], SECOND_PAD), null,
+        {tag: 'N64', disc: true, battery: true, analog: true, overloadRatio: 4, maxRom: 64 * 1024 * 1024}),
 ];
 
 /** CRC-16 (MODBUS) over the first 0x15E header bytes, stored at 0x15E: checks a DS cartridge image. */
@@ -149,4 +180,5 @@ function validRom(kind, name, bytes) {
         bytes.length <= maxRom(kind) && byId[kind].validate(bytes));
 }
 
-module.exports = {platforms, byId, consoles, extensions, detect, validRom, maxRom, MAX_ROM, validNdsHeader, ndsHeaderCrc};
+module.exports = {platforms, byId, consoles, extensions, detect, validRom, maxRom, MAX_ROM, validNdsHeader, ndsHeaderCrc,
+    validN64Header, NATIVE_FIRST};

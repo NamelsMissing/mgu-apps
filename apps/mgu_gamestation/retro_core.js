@@ -3,9 +3,12 @@
 const {spawn} = require('child_process');
 
 const HELPER = '/var/opt/mgu-gamestation-retro/current/mgu-gamestation-retro';
-const HEADER = 24, MAX_AUDIO = 4096, MAX_SAVE = 256 * 1024, MAX_DIRECT = 2048;
-// Cores given a file path instead of a piped image: a disc, or a DS cartridge the helper maps.
-const BY_PATH = ['ps1', 'nds'];
+const HEADER = 24, MAX_AUDIO = 4096, MAX_SAVE = 512 * 1024, MAX_DIRECT = 2048;
+// Cores given a file path instead of a piped image: a disc, or a DS/N64 cartridge the helper maps.
+const BY_PATH = ['ps1', 'nds', 'n64'];
+// Extra request bytes after the two pad masks: DS touch screen, N64 analog sticks.
+const EXTRA = {nds: 8, n64: 16};
+const FULL = 0x7fff;
 const INPUT = ['b', 'y', 'select', 'start', 'up', 'down', 'left', 'right', 'a', 'x', 'l', 'r'];
 
 function mask(pad, id) {
@@ -24,6 +27,17 @@ function mask(pad, id) {
         if (pad.rDown) bits |= 1 << 14;
         if (pad.rRight) bits |= 1 << 15;
     }
+    if (id === 'md') {
+        // BlastEm: RetroPad B/A/R are Mega Drive A/B/C.
+        bits = (bits & ~0xf01) | (pad.a ? 1 : 0) | (pad.b ? 256 : 0) | (pad.c ? 1 << 11 : 0);
+    }
+    if (id === 'n64') {
+        // ParaLLEl N64 default map: B=A, Y=B, Select=L, L2=Z, R2=R, X/A/L/R = C up/down/left/right.
+        // The D-pad keys drive the analog stick (stick()), not the N64 D-pad.
+        bits = (pad.a ? 1 : 0) | (pad.b ? 2 : 0) | (pad.start ? 8 : 0) | (pad.l ? 4 : 0) |
+            (pad.l2 ? 1 << 12 : 0) | (pad.r ? 1 << 13 : 0) | (pad.rUp ? 1 << 9 : 0) |
+            (pad.rDown ? 1 << 8 : 0) | (pad.rLeft ? 1 << 10 : 0) | (pad.rRight ? 1 << 11 : 0);
+    }
     if (id === 'ws') {
         if (pad.rUp) bits |= 1 << 13;
         if (pad.rDown) bits |= 1 << 12;
@@ -31,6 +45,24 @@ function mask(pad, id) {
         if (pad.rRight) bits |= 1 << 11;
     }
     return bits;
+}
+
+/** N64 sticks for one pad: [lx, ly, rx, ry] in libretro units. A controller's own analog axes
+ * (pad.axes, -1..1) win; otherwise the D-pad keys tilt the control stick fully. */
+function stick(pad) {
+    const out = [0, 0, 0, 0];
+    if (!pad) return out;
+    const axes = Array.isArray(pad.axes) ? pad.axes : null;
+    const unit = v => Math.max(-FULL, Math.min(FULL, Math.round(v * FULL)));
+    if (axes && (Math.abs(axes[0]) > 0.15 || Math.abs(axes[1]) > 0.15)) {
+        out[0] = unit(axes[0]); out[1] = unit(axes[1]);
+    } else {
+        // Diagonals keep the N64 stick inside its octagon (about 70 % on each axis).
+        const x = (pad.right ? 1 : 0) - (pad.left ? 1 : 0), y = (pad.down ? 1 : 0) - (pad.up ? 1 : 0);
+        const k = x && y ? 0.7 : 1;
+        out[0] = unit(x * k); out[1] = unit(y * k);
+    }
+    return out;
 }
 
 // One isolated libretro process per game. At most one frame request is in flight.
@@ -162,7 +194,7 @@ class RetroGame {
         this.timer = setTimeout(() => {
             this.timer = null;
             if (this.stopped || !this.opts.canRun()) return;
-            const now = Date.now(), pads = this.opts.pads(), input = Buffer.alloc(this.id === 'nds' ? 16 : 8);
+            const now = Date.now(), pads = this.opts.pads(), input = Buffer.alloc(8 + (EXTRA[this.id] || 0));
             this.nextDue = this.nextDue && now - this.nextDue < this.frameMs ?
                 this.nextDue + this.frameMs : now + this.frameMs;
             this.sentEpoch = this.inputEpoch;
@@ -176,6 +208,7 @@ class RetroGame {
                 input.writeInt16LE(p ? at(p.y) : 0, 10);
                 input.writeUInt32LE(p && p.down ? 1 : 0, 12);
             }
+            if (this.id === 'n64') [0, 1].forEach(i => stick(pads[i]).forEach((v, j) => input.writeInt16LE(v, 8 + i * 8 + j * 2)));
             this.sentAt = now;
             this.deadline = setTimeout(() => this.fail('Native emulator frame timed out'), 750);
             this.child.stdin.write(input);
@@ -216,4 +249,4 @@ class RetroGame {
     }
 }
 
-module.exports = {RetroGame, HELPER, mask, BY_PATH};
+module.exports = {RetroGame, HELPER, mask, stick, BY_PATH};

@@ -15,13 +15,15 @@
 #include <unistd.h>
 
 enum { MAX_WIDTH = 768, MAX_HEIGHT = 512, MAX_AUDIO = 4096,
-       MAX_ROM = 32 * 1024 * 1024, MAX_SAVE = 256 * 1024 };
+       MAX_ROM = 32 * 1024 * 1024, MAX_SAVE = 512 * 1024 };
 #define MAX_NDS_ROM ((size_t)512 * 1024 * 1024)
+#define MAX_N64_ROM ((size_t)64 * 1024 * 1024)
 
 static const struct { const char *id, *file; } cores[] = {
     {"nes", "nes.so"}, {"gba", "gba.so"}, {"a26", "a26.so"}, {"pce", "pce.so"},
     {"vb", "vb.so"}, {"ws", "ws.so"}, {"a78", "a78.so"},
-    {"ngp", "ngp.so"}, {"ps1", "ps1.so"}, {"nds", "nds.so"}
+    {"ngp", "ngp.so"}, {"ps1", "ps1.so"}, {"nds", "nds.so"}, {"n64", "n64.so"},
+    {"snes", "snes.so"}, {"gb", "gb.so"}, {"md", "md.so"}
 };
 
 static struct retro_game_info_ext content;
@@ -32,7 +34,9 @@ static int16_t pcm[MAX_AUDIO * 2];
 static size_t samples;
 static int frame_error;
 static FILE *protocol;
-static bool ngp, ps1, nds;
+static bool ngp, ps1, nds, n64;
+/* n64: both analog sticks per port (left = control stick, right = C buttons), libretro range */
+static int16_t analog[2][4];
 /* nds: the touch screen, as libretro pointer coordinates over the whole picture */
 static int16_t pointer_x, pointer_y;
 static uint32_t pointer_down;
@@ -76,6 +80,25 @@ static bool environment(unsigned cmd, void *data)
                 if (!strcmp(variable->key, options[i][0])) variable->value = options[i][1];
             if (!strcmp(variable->key, "melonds_screen_layout")) variable->value = nds_layout;
         }
+        if (n64) {
+            /* Software RDP (angrylion, threaded): no GPU needed. "auto" RSP runs the known
+             * Nintendo microcodes high-level (far cheaper) and others on the cycle-level RSP. */
+            static const char *const options[][2] = {
+                {"parallel-n64-gfxplugin", "angrylion"}, {"parallel-n64-rspplugin", "auto"},
+                {"parallel-n64-cpucore", "dynamic_recompiler_ari64"},
+                {"parallel-n64-angrylion-multithread", "all threads"}, {"parallel-n64-angrylion-sync", "Low"},
+                {"parallel-n64-angrylion-vioverlay", "Unfiltered"}, {"parallel-n64-angrylion-overscan", "disabled"},
+                {"parallel-n64-angrylion-deinterlace", "bob"}, {"parallel-n64-dithering", "disabled"},
+                {"parallel-n64-pak1", "memory"}, {"parallel-n64-pak2", "memory"},
+                {"parallel-n64-enhanced-hle-audio", "disabled"},
+            };
+            for (size_t i = 0; i < sizeof(options) / sizeof(*options); i++)
+                if (!strcmp(variable->key, options[i][0])) variable->value = options[i][1];
+            if (!strcmp(variable->key, "parallel-n64-cpucore") && getenv("GS_N64_CPU")) {
+                const char *cpu = getenv("GS_N64_CPU");
+                if (!strcmp(cpu, "dynamic_recompiler") || !strcmp(cpu, "cached_interpreter")) variable->value = cpu;
+            }
+        }
         if (ps1) {
             if (!strcmp(variable->key, "pcsx_rearmed_bios")) variable->value = "HLE";
             if (!strcmp(variable->key, "pcsx_rearmed_memcard1")) variable->value = "libretro";
@@ -97,7 +120,7 @@ static bool environment(unsigned cmd, void *data)
             *(const char **)data = cmd == RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY ? save_dir : system_dir;
             return true;
         }
-        if (!ngp && !ps1) return false;
+        if (!ngp && !ps1 && !n64) return false;
         /* Block core-managed files. PS1 uses HLE and the frontend memory card. */
         *(const char **)data = "/dev/null";
         return true;
@@ -263,6 +286,7 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
         if (id == RETRO_DEVICE_ID_POINTER_PRESSED) return (int16_t)(pointer_down & 1);
         return 0;
     }
+    if (device == RETRO_DEVICE_ANALOG && n64 && port < 2 && index < 2 && id < 2) return analog[port][index * 2 + id];
     if (port >= 2 || device != RETRO_DEVICE_JOYPAD || index != 0) return 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return (int16_t)input[port];
     return id < 16 && ((input[port] >> id) & 1);
@@ -327,7 +351,8 @@ int main(int argc, char **argv)
     ngp = !strcmp(argv[1], "ngp");
     ps1 = !strcmp(argv[1], "ps1");
     nds = !strcmp(argv[1], "nds");
-    bool by_path = ps1 || nds;
+    n64 = !strcmp(argv[1], "n64");
+    bool by_path = ps1 || nds || n64, mapped = nds || n64;
     const char *base = strrchr(argv[2], '/');
     if (by_path ? argv[2][0] != '/' : base != NULL) return 2;
     base = base ? base + 1 : argv[2];
@@ -342,6 +367,7 @@ int main(int argc, char **argv)
         if (!save_dir || save_dir[0] != '/' || !system_dir || system_dir[0] != '/') return 2;
         if (layout && (!strcmp(layout, "Left/Right") || !strcmp(layout, "Top/Bottom"))) nds_layout = layout;
     }
+    if (n64 && strcasecmp(ext, ".z64") && strcasecmp(ext, ".n64") && strcasecmp(ext, ".v64")) return 2;
     if (argc == 4) {
         static const char prefix[] = "/dev/shm/mgu-video-";
         const char *leaf = argv[3] + sizeof(prefix) - 1;
@@ -393,12 +419,12 @@ int main(int argc, char **argv)
     if ((!by_path && (!rom || fread(rom, 1, sizes[0], stdin) != sizes[0])) || !before ||
         fread(before, 1, sizes[1], stdin) != sizes[1]) return 2;
     size_t rom_size = sizes[0];
-    if (nds) {
+    if (mapped) {
         /* Map the cartridge read-only instead of piping a copy of up to 512 MiB. */
         int fd = open(argv[2], O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         struct stat st;
         if (fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 0x200 ||
-            (size_t)st.st_size > MAX_NDS_ROM) return 2;
+            (size_t)st.st_size > (n64 ? MAX_N64_ROM : MAX_NDS_ROM)) return 2;
         void *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
         close(fd);
         if (map == MAP_FAILED) return 2;
@@ -468,6 +494,7 @@ int main(int argc, char **argv)
             pointer_x = at[0];
             pointer_y = at[1];
         }
+        if (n64 && fread(analog, 2, 8, stdin) != 8) break;
         samples = 0;
         retro_run();
         if (frame_error) {
@@ -483,7 +510,7 @@ int main(int argc, char **argv)
     }
     retro_unload_game();
     retro_deinit();
-    if (nds) munmap(rom, rom_size);
+    if (mapped) munmap(rom, rom_size);
     else free(rom);
     if (video_fd >= 0) {
         unlink(argv[3]);

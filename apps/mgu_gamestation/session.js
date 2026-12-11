@@ -21,6 +21,8 @@ class Session {
         this.now = o.now || Date.now; this.storeSave = o.store || null; this.log = o.log || null;
         this.audio = o.audio || null;
         this.canAudio = o.canAudio || (() => true);
+        // Heavy cores (N64 in software) may run below full speed rather than pause.
+        this.overloadRatio = o.overloadRatio || OVERLOAD_RATIO;
         this.frameMs = game.frameMs || FRAME_MS;
         this.paused = false; this.reason = '';
         this.last = 0; this.carry = 0;
@@ -122,7 +124,7 @@ class Session {
         this.samples.push(spent);
         if (this.samples.length > OVERLOAD_WINDOW) this.samples.shift();
         if (this.samples.length === OVERLOAD_WINDOW && this.now() >= this.warmupAt) {
-            const budget = this.frameMs * OVERLOAD_RATIO;
+            const budget = this.frameMs * this.overloadRatio;
             const slow = this.samples.reduce((n, ms) => n + (ms > budget ? 1 : 0), 0);
             if (slow >= OVERLOAD_WINDOW * 0.8 && this.average() > budget)
                 this.pause('overload', Math.round(this.average()) + ' ms per frame');

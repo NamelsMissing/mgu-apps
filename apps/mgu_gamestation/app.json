@@ -2,7 +2,7 @@
   "id": "mgu_gamestation",
   "title": "MGU GameStation",
   "description": "Offline retro games and original Mineworks mining tycoon with GPU fullscreen, game audio, iDrive or phone controls and local saves. Parked only.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "vendor": "G21 Offline Lab",
   "loggingId": "OAG1",
   "iconGlyph": "GAME",
@@ -288,6 +288,30 @@
         [
           "stacked",
           "Stacked (top / bottom)"
+        ]
+      ]
+    },
+    {
+      "key": "mirror",
+      "label": "Also show game on",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "Central display only"
+        ],
+        [
+          "cluster",
+          "Instrument cluster"
+        ],
+        [
+          "hud",
+          "Head-up display"
+        ],
+        [
+          "both",
+          "Cluster and HUD"
         ]
       ]
     },

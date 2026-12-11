@@ -20,7 +20,8 @@ var COVER_REPOS = {
     ws: ['Bandai_-_WonderSwan', 'Bandai_-_WonderSwan_Color'],
     ngp: ['SNK_-_Neo_Geo_Pocket', 'SNK_-_Neo_Geo_Pocket_Color'],
     ps1: ['Sony_-_PlayStation'],
-    nds: ['Nintendo_-_Nintendo_DS']
+    nds: ['Nintendo_-_Nintendo_DS'],
+    n64: ['Nintendo_-_Nintendo_64']
 };
 
 /** The ROM's file name without its extension. */

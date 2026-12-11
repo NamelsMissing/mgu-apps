@@ -1,0 +1,13 @@
+#!/bin/sh
+# Compiler wrapper for cores built against glibc 2.17 symbols with the host GCC:
+#   gs-cc gcc|g++ ARGS...   (GS_COMPAT = directory with compat.o and mvec.o)
+# Compiles with glibc217.h included; links add the compat shims, a static libstdc++/libgcc
+# and the pre-2.34 libraries by soname (their symbols moved into libc in 2.34).
+here=$(cd "$(dirname "$0")" && pwd)
+tool=$1; shift
+for a in "$@"; do
+    case $a in -c|-E|-S|-M|-MM) exec "$tool" -include "$here/glibc217.h" "$@" ;; esac
+done
+exec "$tool" -include "$here/glibc217.h" -static-libstdc++ -static-libgcc -Wl,-z,noexecstack \
+    "$GS_COMPAT/compat.o" "$GS_COMPAT/mvec.o" "$@" -lm \
+    -Wl,--no-as-needed -l:libpthread.so.0 -l:librt.so.1 -l:libdl.so.2

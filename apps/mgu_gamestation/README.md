@@ -1,6 +1,14 @@
-# MGU GameStation 0.10.0
+# MGU GameStation 0.11.0
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs. Pong and the original Mineworks Tycoon mini-game are built in, requiring no ROM upload.
+
+## New in 0.11.0: Nintendo 64, native SNES / Game Boy / Mega Drive, cluster and HUD
+
+**Nintendo 64** (`.z64`, `.n64`, `.v64`, ParaLLEl N64 df52ac4). The head unit has no GPU the core could use, so it runs the threaded **Angrylion software RDP** with Mupen64Plus's x86-64 dynarec; known Nintendo microcodes go through the high-level RSP, others through the cycle-level one. Upload from the phone like a DS cartridge (streamed to disk, up to 64 MiB, header checked in all three byte orders); the helper maps it read-only. Saves (EEPROM, SRAM, FlashRAM and Controller Paks, 290 KiB) are kept per game like other battery saves. Controls: the D-pad keys or a controller's **left stick (analog)** are the control stick, A/B, Start, L, R, **L2 = Z**, and the **second pad / right stick are the C buttons**. On an Xbox or PlayStation controller: bottom = A, left = B, right/top = C down/C up, LT = Z, LB/RB = L/R. Software N64 is the heaviest core in GameStation: expect full speed in lighter games and less in demanding 3D games; check **Diagnostics → Emulated FPS**.
+
+**Native SNES, Game Boy / Color and Mega Drive.** With Retro Cores 0.5.0 installed these consoles run on native cores with direct video: **Supafaust** (Mednafen snes_faust, threaded PPU, SuperFX/SA-1/Cx4/DSP chips), **Gambatte** (Game Boy and full Game Boy Color) and **BlastEm** (x86-64 JIT, six-button pads). The JavaScript cores stay as the fallback when the tool is missing or a native core does not start. A battery save is only handed to the native core when its size matches.
+
+**Cluster and HUD.** **Settings → Also show game on**: Instrument cluster, Head-up display or both. The running game is mirrored as a cluster-render video layer (cluster 15, HUD 10 pictures a second, aspect ratio kept, at most 640 × 480), only while the game runs parked; pausing, the Game Menu or driving off removes it at once and the stock cluster/HUD come back. It needs the `cluster-render` service (installed with Waze on Cluster, Custom Cluster or Cluster Lyrics). Diagnostics shows the state of each output.
 
 ## New in 0.10.0: box art
 
@@ -41,14 +49,14 @@ The PC column records synthetic-program tests with the host build of MGU Store's
 | System | Core and formats | Video | Emulator PCM | Controllers | Storage | PC picture test | BMW test |
 |---|---|---|---|---|---|---|---|
 | NES | FCEUmm or nes-js, `.nes` | 256 × 240 | Stereo native / mono JS | 2 | Cartridge battery RAM | RGBA replay | Pending |
-| SNES | jssnes, `.sfc`, `.smc` | 512 × 208 | Stereo, 32 kHz | 2 | Cartridge battery RAM | RGBA replay | Pending |
-| Game Boy / Color | serverboy.js, `.gb`, `.gbc` | 160 × 144 | Stereo, about 44.15 kHz | 1 | Cartridge battery RAM | RGBA replay | Pending |
+| SNES | Supafaust (native) or jssnes, `.sfc`, `.smc` | 256 × 224 native / 512 × 208 JS | Stereo, 32 kHz | 2 | Cartridge battery RAM | Original test program / RGBA replay | Pending |
+| Game Boy / Color | Gambatte (native) or serverboy.js, `.gb`, `.gbc` | 160 × 144 | Stereo | 1 | Cartridge battery RAM | Original test program / RGBA replay | Pending |
 | Arcade | Original Pong | Vector graphics | Mono synthesized effects | 2 or CPU opponent | Last played | Vector replay | Pending |
 | Mineworks | Original idle mine-management mini-game | Vector graphics | Mono synthesized effects | 1 (iDrive, phone or touch) | Auto-save and up to 8 hours offline income | Node economy/drawing tests | Pending |
 | CHIP-8 / Super-CHIP | GameStation interpreter, `.ch8`, `.sc8` | 64 × 32 / 128 × 64 | Mono sound timer, 48 kHz | 1, 16-key phone keypad | 3 full-state slots | RGBA replay | Pending |
 | Master System | jsmoo, `.sms` | 256 × 192 in fixture | PSG mono, 48 kHz | 2, buttons 1/2 and console Pause | — | RGBA replay | Pending |
 | Game Gear | jsmoo, `.gg` | 160 × 144 | PSG stereo, 48 kHz | 1, buttons 1/2 and Start | — | RGBA replay | Pending |
-| Mega Drive / Genesis | mdcore MVP WebAssembly, `.md`, `.gen` | 256 or 320 pixels wide | Stereo, rate from core | 2, three-button pads | Header-declared SRAM | RGBA replay | Pending |
+| Mega Drive / Genesis | BlastEm (native) or mdcore WebAssembly, `.md`, `.gen` | 256 or 320 pixels wide | Stereo, rate from core | 2, three-button pads (A/B/C) | Header-declared SRAM | Original test program / RGBA replay | Pending |
 | Game Boy Advance | gpSP, `.gba` | 240 × 160 | Stereo | 1, L/R | Cartridge save RAM | RGBA replay | Pending |
 | Atari 2600 | Stella 2014, `.a26` | TIA video | Stereo PCM transport | 2 joystick ports | — | RGBA replay | Pending |
 | Atari 7800 | ProSystem, `.a78` with header | MARIA video | Stereo PCM transport | 2 joystick ports | — | RGBA replay | Pending |
@@ -58,6 +66,7 @@ The PC column records synthetic-program tests with the host build of MGU Store's
 | Neo Geo Pocket / Color | Beetle NGP, `.ngp`, `.ngc` | 160 × 152 | Stereo | 1, Option | Flash persistence open | RGBA replay | Pending |
 | PlayStation | PCSX ReARMed, single-disc `.chd` (v5) or `.iso` | Software GPU | Stereo | 2 digital pads | One 128 KiB memory card per image | Original ISO / RGBA replay | Pending |
 | Nintendo DS | melonDS (JIT), `.nds` | Two screens, side by side or stacked | Stereo, 32 kHz | 1, touch on the BMW screen | Core-written `.sav` | Original test program / direct video | Pending |
+| Nintendo 64 | ParaLLEl N64 (Angrylion software RDP), `.z64`, `.n64`, `.v64` | VI output, e.g. 320 × 237 | Stereo | 2, analog stick from a controller or the D-pad, C buttons on the second pad | EEPROM / SRAM / FlashRAM / Controller Pak | Original test program / direct video | Pending |
 
 The Sega 8-bit path uses NTSC, direct cartridge boot and the standard Sega mapper. PAL timing, alternate mappers, FM sound, link cable and Sega 8-bit battery RAM are outside this implementation. Super-CHIP is selected by the `.sc8` suffix. CHIP-8 interpreter quirks vary across ROMs. The tests exercise selected opcodes, graphics and timers. Mega Drive emulation inherits the compatibility limits of mdcore 0.1.0 and exposes three-button controllers. Generic `.bin`, `.smd` and firmware dumps are outside the ROM registry.
 
@@ -144,7 +153,8 @@ A Node 8.17 sampling profile of the JS path attributed approximately 69% to the 
 ## Further platform investigations
 
 - **Mega Drive**. The published mdcore v0.1.0 Wasm runs headlessly under modern Node but fails to decode under Node.js 8.17. The bundled MIT C source is built for the original WebAssembly feature set with Zig 0.14.1. That binary runs in Node 8 with no imports or browser APIs. It uses a 16 MiB linear memory and exports framebuffer, PCM, pad and SRAM functions. A separate x86-64 native probe also ran 600 synthetic frames with scripted input and video/PCM output. No second service is needed for the checked Node 8 path. [mdcore v0.1.0](https://github.com/andrewnakas/mdcore/tree/v0.1.0)
-- **Nintendo 64 and Nintendo DS.** Host probes rendered original demo content using software cores. N64 still needs analog and C-button controls and a larger save buffer. DS needs phone stylus input and persistent saves. Their head-unit timing and memory budget are open.
+- **Nintendo 64 with a GPU renderer.** 0.11.0 runs N64 in software. GLideN64 or paraLLEl-RDP would need an EGL/GLES (or Vulkan) context in the helper; whether the MGU grants one to a Store tool is open.
+- **Nintendo DS.** A phone stylus is still missing; head-unit timing of 3D games is open.
 - **PlayStation 2, PSP, GameCube and Wii.** PCSX2, PPSSPP and Dolphin are separate native emulator projects. Rendering backends, architecture requirements, storage and sustained performance would need testing on the target. Wii also needs controller mapping for pointer or motion input. The GameStation renderer receives software frames from its cores.
 - **Pokémon Mini.** The PokeMini test core booted locally. Its GPL-3.0-or-later license calls for a separate compatibility review before combining it with this GPL-2.0 worker. [PokeMini license](https://github.com/libretro/PokeMini/blob/132111b/LICENSE)
 - **SG-1000 and other cartridge platforms.** Future candidates can use the same native frontend after a compatible core and license review. [EmulatorJS core mapping](https://github.com/EmulatorJS/EmulatorJS/blob/5a65bde/data/src/consts.js)

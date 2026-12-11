@@ -79,7 +79,7 @@ function testLibrary() {
         fs.writeFileSync(path.join(dir, 'roms', 'nes', ' old.nes'), nesRom());
         assert.deepStrictEqual(lib.list('nes').map(g => g.name), ['alpha game.nes', ' old.nes', 'Zeta.nes'].sort((a, b) =>
             title(a).toLowerCase().localeCompare(title(b).toLowerCase())));
-        assert.deepStrictEqual(lib.counts(), {nes: 3, snes: 0, gb: 0, chip8: 0, sms: 0, gg: 0, genesis: 0, gba: 0, a26: 0, a78: 0, pce: 0, vb: 0, ws: 0, ngp: 0, ps1: 0, nds: 0});
+        assert.deepStrictEqual(lib.counts(), {nes: 3, snes: 0, gb: 0, chip8: 0, sms: 0, gg: 0, genesis: 0, gba: 0, a26: 0, a78: 0, pce: 0, vb: 0, ws: 0, ngp: 0, ps1: 0, nds: 0, n64: 0});
         // saves: written only when changed, atomically
         assert.strictEqual(lib.loadSave('nes', 'Zeta.nes'), null);
         assert.strictEqual(lib.store('nes', 'Zeta.nes', Buffer.from([1, 2, 3])), true);
@@ -138,6 +138,11 @@ function testSession() {
     work = 60;
     for (let i = 0; i < OVERLOAD_WINDOW + 5 && !s.paused; i++) { clock += 17; s.step([{}, {}], true); }
     assert.ok(s.paused && s.reason === 'overload', 'overload pauses');
+    // N64 (overloadRatio 4): 60 ms frames (about 17 FPS) keep running instead of pausing.
+    const slow = new Session({frameMs: 1000 / 60, tick() {}}, 'n64', 'x', {now: () => clock, overloadRatio: 4});
+    clock += 2000;
+    for (let i = 0; i < OVERLOAD_WINDOW + 5; i++) slow.recordFrame(60);
+    assert.ok(!slow.paused, 'a slow N64 game runs on');
     assert.ok(s.game, 'the game is kept');
     work = 0; s.resume(); clock += 17;
     assert.strictEqual(s.step([{}, {}], true), 1, 'resume after overload');
@@ -685,6 +690,25 @@ async function testApp() {
                 assert.ok(writes.some(b => b.readUInt32LE(0) === 14 && b.readUInt32LE(8) === 75), 'video dropped on quit');
                 for (let i = 0; i < 200 && fs.existsSync(file); i++) await new Promise(r => setTimeout(r, 15));
                 assert.ok(!fs.existsSync(file), 'frame file removed after quit');
+                // Nintendo 64 through the UI: mapped cartridge, direct video, cluster/HUD mirror switched on
+                // (no cluster-render on the test host: the game runs on and nothing waits for it).
+                if (fs.existsSync(path.join(APP, '../../native/gamestation-retro/n64.so'))) {
+                    const {n64Fixture} = require('./gamestation_retro.test');
+                    fs.mkdirSync(path.join(dir, 'roms', 'n64'), {recursive: true});
+                    fs.writeFileSync(path.join(dir, 'roms', 'n64', 'GS_Test.z64'), n64Fixture());
+                    settings.mirror = 'hud';
+                    hooks.tab(PAGE.GAMES);
+                    press('PLATFORM_' + PLATFORMS.findIndex(p => p.id === 'n64'));
+                    press('GAME_0');
+                    const begin = nativeFrames, registered = writes.filter(b => b.readUInt32LE(0) === 13).length;
+                    for (let i = 0; i < 300 && nativeFrames < begin + 10; i++) { tick(); await new Promise(r => setTimeout(r, 15)); }
+                    assert.ok(nativeFrames >= begin + 10, 'N64 core runs through the GameStation UI');
+                    assert.ok(writes.filter(b => b.readUInt32LE(0) === 13).length > registered, 'N64 video registered');
+                    press('QUIT');
+                    settings.mirror = 'off';
+                    hooks.tab(PAGE.GAMES);
+                    press('PLATFORM_' + PLATFORMS.findIndex(p => p.id === 'nds'));
+                }
                 // Box art: the PNG goes to the renderer once (X_PNG), the tile draws it with op 18.
                 const {png} = require('./gamestation_covers.test');
                 fs.mkdirSync(path.join(dir, 'covers', 'nds'), {recursive: true});

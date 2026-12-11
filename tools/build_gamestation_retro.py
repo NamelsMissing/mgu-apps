@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Build the GameStation libretro tool using Zig 0.14.1 and GNU strip.
 
---toolchain gcc (with --core nds) builds the DS core and the worker with the host GCC instead:
-tools/glibc217 pins every glibc symbol to a version in glibc 2.17, libstdc++ and libgcc are linked
-statically, and the result is checked for newer symbol versions. This is how nds.so and the
-worker of GameStation Retro Cores 0.4.0 were built (GCC 13.3, glibc 2.39 host).
+--toolchain gcc builds the GCC cores (nds, n64, snes, gb, md; all of them without --core) and the
+worker with the host GCC instead: tools/glibc217 pins every glibc symbol to a version in glibc 2.17,
+libstdc++ and libgcc are linked statically, and the result is checked for newer symbol versions.
+This is how those cores and the worker of GameStation Retro Cores 0.5.0 were built (GCC 13.3,
+glibc 2.39 host). tools/glibc217/gs-cc wraps the compiler for every core but nds.
 """
 from pathlib import Path
 import argparse
+import os
 import re
 import shlex
 import subprocess
@@ -32,7 +34,15 @@ CORES = {
              'HAVE_PHYSICAL_CDROM=0', 'USE_ASYNC_GPU=0', 'USE_ASYNC_SPU=0']),
     # melonDS: x86-64 JIT, software renderer (threaded), FreeBIOS, no OpenGL or Wi-Fi.
     'nds': ('melonds_libretro.so', '4081e83', ['DISABLE_OPENGL=1', 'HAVE_WIFI=0']),
+    # ParaLLEl N64: no OpenGL/Vulkan, threaded Angrylion software RDP, x86-64 dynarecs.
+    'n64': ('parallel_n64_libretro.so', 'df52ac4',
+            ['HAVE_OPENGL=0', 'HAVE_PARALLEL=0', 'HAVE_PARALLEL_RSP=0', 'HAVE_THR_AL=1', 'WITH_DYNAREC=x86_64']),
+    # Supafaust (Mednafen snes_faust, threaded PPU), Gambatte, BlastEm (x86-64 JIT, no LTO).
+    'snes': ('mednafen_supafaust_libretro.so', '642d1d1', []),
+    'gb': ('gambatte_libretro.so', 'b14881d', []),
+    'md': ('blastem_libretro.so', 'b910633', ['CORE_ARGS=NOLTO=1']),
 }
+GCC_CORES = ['nds', 'n64', 'snes', 'gb', 'md']
 
 
 def check_glibc217(path):
@@ -43,28 +53,38 @@ def check_glibc217(path):
         raise SystemExit(f'{path}: needs glibc 2.{bad} or libstdc++')
 
 
-def build_gcc(args, work):
-    """nds.so and the worker with the host GCC, pinned to glibc 2.17 symbols."""
+def build_gcc(args, work, selected):
+    """GCC cores and the worker with the host GCC, pinned to glibc 2.17 symbols."""
     include = ['-include', str(GLIBC217 / 'glibc217.h')]
     compat, start = work / 'compat.o', work / 'start.o'
     subprocess.run(['gcc', '-O2', '-fPIC', '-c', '-o', compat, GLIBC217 / 'compat.c'], check=True)
+    subprocess.run(['gcc', '-O2', '-fPIC', '-c', '-o', work / 'mvec.o', GLIBC217 / 'mvec.c'], check=True)
     subprocess.run(['gcc', '-c', '-o', start, GLIBC217 / 'start.S'], check=True)
-    output, revision, switches = CORES['nds']
-    source = work / 'nds'
-    source.mkdir()
-    with tarfile.open(SOURCES / 'nds.tar.gz') as archive:
-        archive.extractall(source, filter='data')
-    cc = shlex.join(['gcc', *include, '-O2'])
-    cxx = shlex.join(['g++', *include, '-O2'])
-    ld = shlex.join(['g++', '-static-libstdc++', '-static-libgcc', '-Wl,-z,noexecstack', str(compat)])
-    subprocess.run(['make', '-j' + str(args.jobs), 'platform=unix', 'CC=' + cc, 'CXX=' + cxx, 'LD=' + ld,
-                    'LIBS=-lm -Wl,--no-as-needed -l:libpthread.so.0 -l:librt.so.1 -l:libdl.so.2',
-                    'GIT_VERSION= ' + revision, *switches], cwd=source, check=True)
-    subprocess.run(['strip', '--strip-unneeded', '-o', work / 'nds.so', source / output], check=True)
+    wrap = str(GLIBC217 / 'gs-cc')
+    env = dict(os.environ, GS_COMPAT=str(work))
+    for name in selected:
+        output, revision, switches = CORES[name]
+        source = work / name
+        source.mkdir()
+        with tarfile.open(SOURCES / (name + '.tar.gz')) as archive:
+            archive.extractall(source, filter='data')
+        if name == 'nds':
+            cc = shlex.join(['gcc', *include, '-O2'])
+            cxx = shlex.join(['g++', *include, '-O2'])
+            ld = shlex.join(['g++', '-static-libstdc++', '-static-libgcc', '-Wl,-z,noexecstack', str(compat)])
+            flags = ['CC=' + cc, 'CXX=' + cxx, 'LD=' + ld,
+                     'LIBS=-lm -Wl,--no-as-needed -l:libpthread.so.0 -l:librt.so.1 -l:libdl.so.2']
+        else:
+            extra = ['-I' + str(GLIBC217 / 'glstub')] if name == 'n64' else []
+            flags = ['CC=' + shlex.join([wrap, 'gcc', *extra]), 'CXX=' + shlex.join([wrap, 'g++', *extra])]
+        makefile = ['-f', 'Makefile.libretro'] if name == 'md' else []
+        subprocess.run(['make', *makefile, '-j' + str(args.jobs), 'platform=unix', *flags,
+                        'GIT_VERSION= ' + revision, *switches], cwd=source, check=True, env=env)
+        subprocess.run(['strip', '--strip-unneeded', '-o', work / (name + '.so'), source / output], check=True)
     subprocess.run(['gcc', '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror', *include, '-fPIE', '-pie',
                     '-nostartfiles', '-s', '-o', work / 'mgu-gamestation-retro', start, NATIVE / 'runner.c', compat,
                     '-Wl,--no-as-needed', '-l:libdl.so.2', '-l:libpthread.so.0'], check=True)
-    for name in ('nds.so', 'mgu-gamestation-retro'):
+    for name in [*(key + '.so' for key in selected), 'mgu-gamestation-retro']:
         check_glibc217(work / name)
 
 
@@ -74,15 +94,16 @@ def main():
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--core', choices=CORES, help='rebuild just one core and the worker')
     parser.add_argument('--toolchain', choices=['zig', 'gcc'], default='zig',
-                        help='gcc: host GCC with glibc 2.17 pinning (only with --core nds)')
+                        help='gcc: host GCC with glibc 2.17 pinning (the GCC cores only)')
     args = parser.parse_args()
     if args.toolchain == 'gcc':
-        if args.core != 'nds':
-            parser.error('--toolchain gcc builds only --core nds and the worker')
+        if args.core and args.core not in GCC_CORES:
+            parser.error('--toolchain gcc builds only ' + ', '.join(GCC_CORES) + ' and the worker')
+        selected = [args.core] if args.core else GCC_CORES
         with tempfile.TemporaryDirectory(prefix='gamestation-retro-') as directory:
             work = Path(directory)
-            build_gcc(args, work)
-            for name in ('nds.so', 'mgu-gamestation-retro'):
+            build_gcc(args, work, selected)
+            for name in [*(key + '.so' for key in selected), 'mgu-gamestation-retro']:
                 dest = NATIVE / name
                 dest.write_bytes((work / name).read_bytes())
                 dest.chmod(0o755 if name == 'mgu-gamestation-retro' else 0o644)
@@ -90,7 +111,7 @@ def main():
     compiler = [args.zig, 'cc', '-target', 'x86_64-linux-gnu.2.17']
     cpp = compiler.copy()
     cpp[1] = 'c++'
-    selected = [args.core] if args.core else list(CORES)
+    selected = [args.core] if args.core else [key for key in CORES if key not in GCC_CORES]
     with tempfile.TemporaryDirectory(prefix='gamestation-retro-') as directory:
         work = Path(directory)
         for name in selected:

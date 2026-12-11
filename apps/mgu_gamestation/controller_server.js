@@ -346,6 +346,10 @@ class ControllerServer {
                 const mayPress = !this.events.acceptsButtons || this.events.acceptsButtons(p.index + 1);
                 if (!Object.keys(next).length) p.waitForRelease = false;
                 else if (!mayPress) p.waitForRelease = true;
+                // A controller's analog stick (N64): kept off the key list so key checks stay as they were.
+                if (!p.waitForRelease && Array.isArray(msg.axes) && msg.axes.length === 2 &&
+                    msg.axes.every(v => typeof v === 'number' && v >= -1 && v <= 1))
+                    Object.defineProperty(next, 'axes', {value: msg.axes.slice(), enumerable: false});
                 p.keys = p.waitForRelease ? {} : next; p.lastSeen = Date.now();
             } else if (msg.type === 'pause' || msg.type === 'resume' || msg.type === 'gameMenu') {
                 p.lastSeen = Date.now();

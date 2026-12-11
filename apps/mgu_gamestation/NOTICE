@@ -28,7 +28,12 @@ see tools/vendor_retro_cores.py for the exact modifications):
    License: MIT (JSMOO_LICENSE.txt). Adaptations and source selection are in
    tools/vendor_gamestation_sega.py.
 
-6. mdcore v0.1.0, Copyright (c) 2026 mdcore contributors.
+6. cluster_render_client.js from robertnisipeanu/idrive-apps (via MGU Video Hub),
+   Copyright (C) 2026 Robert Nisipeanu.
+   License: MPL-2.0 (CLUSTER_RENDER_LICENSE.txt). Unmodified. screen_mirror.js is
+   adapted from MGU Video Hub in this repository.
+
+7. mdcore v0.1.0, Copyright (c) 2026 mdcore contributors.
    https://github.com/andrewnakas/mdcore/tree/3db92517338179ea7797af1559255ccecaffb237
    License: MIT (MDCORE_LICENSE.txt). Corresponding C source is included under
    tools/gamestation_mdcore and built by tools/vendor_gamestation_genesis.py.
@@ -37,6 +42,7 @@ No commercial game ROMs or console firmware are bundled.
 The GameStation code, vendor bundles, and bundling scripts are available
 in the same source repository as the app for review and redistribution.
 
-The separately packaged mgu-gamestation-retro tool contains gpSP, Stella 2014,
-ProSystem, Beetle PCE Fast, Beetle VB, Beetle WonderSwan, and Beetle NGP. See that tool
+The separately packaged mgu-gamestation-retro tool contains FCEUmm, gpSP, Stella 2014,
+ProSystem, Beetle PCE Fast, Beetle VB, Beetle WonderSwan, Beetle NGP, PCSX ReARMed,
+melonDS, ParaLLEl N64, Supafaust, Gambatte and BlastEm. See that tool
 and tools/retro_sources for licenses and corresponding source.

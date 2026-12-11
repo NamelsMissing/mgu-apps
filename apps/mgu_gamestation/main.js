@@ -33,6 +33,9 @@ const MSG_VIDEO = 13, MSG_DROP_VIDEO = 14;
 // Box art (0.10.0): PNG files the renderer decodes itself (X_PNG), in 40 picture ids reused oldest first.
 const X_PNG = 0x4d520007, COVER_FIRST = 120, COVER_SLOTS = 40, COVER_MAX = 256, COVER_UPLOADS_PER_TICK = 2;
 const {Covers} = require('./covers');
+const {ScreenMirror} = require('./screen_mirror');
+const mirrorFrames = require('./mirror_frames');
+const MIRROR_EVERY_MS = 66;   // at most 15 pictures a second to the cluster / HUD (the HUD takes 10)
 const KEY_NAMES = {a: 'A', b: 'B', c: 'C', x: 'X', y: 'Y', l: 'L', r: 'R', start: 'START', select: 'SELECT'};
 
 mgu.run({
@@ -62,6 +65,11 @@ mgu.run({
         const coverPics = new Map();
         let coverUploads = 0, coverAskedAt = 0, coverAskedKey = '';
         const idrive = new IDrivePad();
+        // Cluster / HUD: the running game as a cluster-render video layer (Settings > Also show game on).
+        const mirror = new ScreenMirror({log, app: 'mgu_gamestation',
+            onEvent: (level, code, detail) => { if (level !== 'INFO') log.warn('[GameStation] ' + code + ' ' + detail); }});
+        const mirrorState = {};
+        let mirrorDue = 0, mirrorBuffer = null;
 
         let page = PAGE.GAMES, platform = 0, deleting = false, armed = null, notice = null;
         const listPage = {};
@@ -344,6 +352,8 @@ mgu.run({
             if (!session) return;
             session.stop();
             releaseImage(IMAGE);
+            mirror.setActive(false, 'game closed');
+            mirrorFrames.close(mirrorState);
             dropDirect();
             pictureRect = null;
             touch = {x: 0, y: 0, down: false};
@@ -364,7 +374,7 @@ mgu.run({
                 const bytes = spec.extensions.length ? library.read(kind, name) : null;
                 const save = spec.battery && !spec.coreSaves ? library.loadSave(kind, name) : null;
                 let videoFile = null, env = null;
-                if (/Native$/.test(spec.core || '') || kind === 'nes') {
+                if (/Native$/.test(spec.core || '') || kind === 'nes' || spec.nativeCore) {
                     if (directAvailable()) {
                         videoFile = '/dev/shm/mgu-video-gs-' + process.pid + '-' + (++directSeq);
                         try { fs.unlinkSync(videoFile); } catch (_) { /* none left over */ }
@@ -407,8 +417,8 @@ mgu.run({
                     },
                     onError: message => {
                         if (!next || session !== next) return;
-                        if (kind === 'nes' && !next.frames && mayRun()) {
-                            log.warn('[GameStation] native NES startup failed, using nes-js: ' + message);
+                        if ((kind === 'nes' || byId[kind].nativeCore) && !preferJs && !next.frames && mayRun()) {
+                            log.warn('[GameStation] native ' + kind + ' startup failed, using the JavaScript core: ' + message);
                             quit();
                             start(kind, name, true);
                             return;
@@ -421,7 +431,8 @@ mgu.run({
                 });
                 if (game.setAudioEnabled) game.setAudioEnabled(false);
                 next = new Session(game, kind, name, {store: (k, n, b) => library.store(k, n, b),
-                    audio: block => audio.write(block), canAudio: () => mayRun() && audio.acceptsPcm(), log});
+                    audio: block => audio.write(block), canAudio: () => mayRun() && audio.acceptsPcm(), log,
+                    overloadRatio: spec.overloadRatio});
                 if (spec.states) next.romHash = crypto.createHash('sha256').update(bytes).digest('hex');
                 if (save) say('In-game save loaded.');
             } catch (e) {
@@ -668,6 +679,7 @@ mgu.run({
             clearTimeout(emulationTimer);
             stopGpuTest();
             quit();
+            mirror.close();
             server.stop();
             process.removeListener('exit', shutdown);
             return audio.stop();
@@ -697,6 +709,8 @@ mgu.run({
             if (session && (session.kind === 'sms' || session.kind === 'gg'))
                 return 'iDrive: push = D-pad, press = 1, turn mapped to B = 2, double press = ' +
                     (session.kind === 'sms' ? 'PAUSE.' : 'START.');
+            if (session && session.kind === 'n64')
+                return 'iDrive: push = control stick · press = A · double press = START · C buttons, Z and an analog stick come from a phone or controller.';
             return session && session.arcade ? 'iDrive: turn or push up / down to move the paddle.' :
                 'iDrive: push = D-pad · press = A · hold = SELECT · double press = START · turn right = ' + cw + ' · turn left = ' + ccw + '.';
         }
@@ -733,12 +747,30 @@ mgu.run({
             ];
             return {mode: m, slots, rows, ready, blocked};
         }
+        /** Cluster / HUD mirror: on while a game runs (parked, not paused); a small picture every 66 ms. */
+        function serviceMirror(now) {
+            mirror.configure(ctx.settings.get('mirror'));
+            mirror.setActive(mayRun() && !session.arcade && !session.paused, 'game paused or closed');
+            if (mirror.active && now >= mirrorDue) {
+                mirrorDue = now + MIRROR_EVERY_MS;
+                let pic = null;
+                if (session.direct && direct && direct.session === session) pic = mirrorFrames.fromVideoFile(direct.file, mirrorState);
+                else if (session.frame) {
+                    const f = session.frame;
+                    pic = mirrorFrames.fromRgba(f.pixels, f.width, f.height, mirrorBuffer);
+                    if (pic) mirrorBuffer = pic.frame;
+                }
+                if (pic) mirror.frame(pic.frame, pic.w, pic.h);
+            }
+            mirror.tick();
+        }
         function diagnostics() {
             const d = audio.diagnostics(), memory = process.memoryUsage(), phones = server.status();
             const rows = [
                 ['GameStation', ctx.spec.version],
                 ['Core / ROM', session ? session.kind + ' / ' + session.name : 'None'],
-                ['Core / version', session ? (session.kind === 'nes' && session.game.asynchronous ? 'FCEUmm fb919fb / Native' : byId[session.kind].core) : '-'],
+                ['Core / version', session ? (session.kind === 'nes' && session.game.asynchronous ? 'FCEUmm fb919fb / Native' :
+                    byId[session.kind].nativeCore && session.game.asynchronous ? byId[session.kind].nativeCore : byId[session.kind].core) : '-'],
                 ['Emulated FPS', session ? fps + ' FPS / ' + Math.round(fps * session.frameMs / 10) + '% speed' : 'Idle'],
                 ['Frame time', session ? session.average().toFixed(1) + ' ms avg / ' + session.maximum().toFixed(1) + ' ms max' +
                     (session.game.asynchronous ? ' (helper round trip)' : '') : '-'],
@@ -755,6 +787,7 @@ mgu.run({
                 ['Renderer stats', gpu() && gpu().stats ? gpu().stats.fps + ' UI FPS / ' + (gpu().stats.avgUs / 1000).toFixed(2) + ' ms avg' : 'Unavailable'],
                 ['Image presentation', 'Unobservable / verify on display'],
                 ['Last video error', gpu() && gpu().imageStats.error || (videoIssue() ? videoIssue().title : 'None')],
+                ...mirror.rows().map(row => [row.name + ' mirror', row.value]),
                 ['Network', server.error || (server.address || 'Wi-Fi address unavailable') + ' / port ' +
                     (server.net.ready ? 'open' : 'closed')],
                 ['Controllers', mode() + ' / ' + phones.filter(Boolean).length + ' phone(s) online'],
@@ -848,6 +881,7 @@ mgu.run({
                     outputDue = Math.max(outputDue + period, now + period - 1);
                 }
             }
+            serviceMirror(now);
             if (gpuTest && page === PAGE.DIAG && inFront() && (!gpuTest.due || (gpuTest.moving && now >= gpuTest.due))) {
                 testImage(gpuTest.pixels, gpuTest.w, gpuTest.h, gpuTest.phase);
                 setImage(TEST_IMAGE, gpuTest.w, gpuTest.h, gpuTest.pixels, true);

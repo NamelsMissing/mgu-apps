@@ -10,7 +10,9 @@ function padKeys(kind, buttons, axes) {
     var out = {}, i;
     var on = function (n) { var b = buttons[n]; return !!b && (b.pressed || b.value > 0.5); };
     var ax = function (n) { return axes[n] || 0; };
-    var face = kind === 'ps1' ? ['a', 'b', 'y', 'x'] : kind === 'genesis' ? ['b', 'c', 'a', 'x'] : ['b', 'a', 'y', 'x'];
+    // N64 as in RetroArch: bottom = A, left = B, right/top = C down/C up.
+    var face = kind === 'ps1' ? ['a', 'b', 'y', 'x'] : kind === 'genesis' ? ['b', 'c', 'a', 'x'] :
+        kind === 'n64' ? ['a', 'rDown', 'b', 'rUp'] : ['b', 'a', 'y', 'x'];
     for (i = 0; i < 4; i++) if (on(i)) out[face[i]] = true;
     var rest = {4: 'l', 5: 'r', 6: 'l2', 7: 'r2', 8: 'select', 9: 'start', 12: 'up', 13: 'down', 14: 'left', 15: 'right'};
     for (i in rest) if (on(+i)) out[rest[i]] = true;
@@ -26,4 +28,10 @@ function padKeys(kind, buttons, axes) {
     return out;
 }
 
-module.exports = {padKeys};
+/** The left analog stick as [x, y] rounded to 1/100 (sent for consoles with an analog stick). */
+function padAxes(axes) {
+    var r = function (v) { v = +v || 0; return Math.max(-1, Math.min(1, Math.round(v * 100) / 100)); };
+    return [r(axes[0]), r(axes[1])];
+}
+
+module.exports = {padKeys, padAxes};
