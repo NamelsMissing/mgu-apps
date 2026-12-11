@@ -58,8 +58,8 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**Heating Comfort**](apps/g21_wheelheat/README.md) | **0.5.6** | Stable / vehicle-specific | Automatic seat and steering-wheel heating, BDC / seat-module detection, saved settings, background startup, manual controls and logs; 0.5.6 detects cold starts without relying on the start reason (MGU boot gap and drive-ready heartbeat) and adds a start-conditions diagnosis. Separate seat-module writes are opt-in and experimental; ECU acceptance varies by vehicle. |
-| [**DPF Monitor**](apps/dpf_monitor/README.md) | **0.2.8** | Stable / read-only | Requests diesel particulate-filter measurements and regeneration-history values from the DDE. DID scaling was reviewed offline; live routing and actual responses still need vehicle verification. Does **not** start forced regeneration. |
-| [**Eco Coach**](apps/eco_coach/README.md) | **0.2.0** | Experimental / read-only | Analyses your driving for fuel (score, tips, consumption by speed, gear, slope, temperature, driving mode) and runs an interactive consumption test: steady speeds in two gears, three ways to accelerate, two ways to roll out, ECO PRO and Sport vs Comfort. Diesel and petrol. Not yet tested in the car; the fuel figure comes from the engine unit or the car's injection signal. |
+| [**DPF Monitor**](apps/dpf_monitor/README.md) | **0.2.8** | Stable | Requests diesel particulate-filter measurements and regeneration-history values from the DDE. |
+| [**Eco Coach**](apps/eco_coach/README.md) | **0.2.0** | Experimental | Analyses your driving for fuel (score, tips, consumption by speed, gear, slope, temperature, driving mode) and runs an interactive consumption test: steady speeds in two gears, three ways to accelerate, two ways to roll out, ECO PRO and Sport vs Comfort. Diesel and petrol. Not yet tested in the car; the fuel figure comes from the engine unit or the car's injection signal. |
 | [**Ambient Lighting**](apps/g21_ambient/README.md) | **0.4.7** | Experimental | Reads the OEM BMW ambient-color status and offers manual selection of menu slots 1–12 with separate setter/readback feedback. Includes RGB previews, saved looks and carefully gated BDC LIN testing; aftermarket LED control is not yet verified. |
 
 ### Screens and cluster
@@ -74,18 +74,18 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
-| [**GameStation**](apps/mgu_gamestation/README.md) | **0.9.1** | Stable | Parked-only offline retro games and Mineworks Tycoon, GPU fullscreen, direct native video with fallback, dedicated-route game audio, native NES, experimental PlayStation and Nintendo DS (melonDS), iDrive or phone controls including phone-paired Bluetooth gamepads. Individual cores, performance and audio routes may still need vehicle validation. |
-| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.3.3** | Experimental | Local videos and YouTube links with Store-installed FFmpeg and yt-dlp (integrated QuickJS-ng), optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. New decoder and YouTube runtime still need vehicle validation. |
+| [**GameStation**](apps/mgu_gamestation/README.md) | **0.10.0** | Stable | Parked-only offline retro games and Mineworks Tycoon, GPU fullscreen, direct native video with fallback, dedicated-route game audio, native NES, experimental PlayStation and Nintendo DS (melonDS), iDrive or phone controls including phone-paired Bluetooth gamepads. Individual cores, performance and audio routes may still need vehicle validation. |
+| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.3.3** | Experimental | Local videos and YouTube links with Store-installed FFmpeg and yt-dlp (integrated QuickJS-ng), optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. |
 
 ### Sound
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
-| [**Equalizer DSP**](apps/equalizer/README.md) | **0.5.0** | Stable | Parametric 15-band EQ with peaking and shelving filters, CarPlay live EQ, BMW sound controls and saved presets. Direct radio and Bluetooth PCM routing remains unverified. |
+| [**Equalizer DSP**](apps/equalizer/README.md) | **0.5.0** | Stable | Parametric 15-band EQ with peaking and shelving filters, CarPlay live EQ, BMW sound controls and saved presets. |
 | [**Audio Diagnostics**](apps/mgu_audio_diagnostics/README.md) | **0.1.3** | Stable / read-only | Displays CarPlay process metadata, AudioManager routes, SmartX, ALSA, and PCM client diagnostics. |
 | [**Active Sound**](apps/active_sound/README.md) | **0.6.5** | Stable | Active sound design: 21 synthesized engine sounds (inline-6, V8, V10, V12, rotary, boxer, six diesels incl. big rig with engine brake, electric, turbine) following real rpm and torque; subtle factory-ASD character by default; exhaust pipe model with stereo banks, each tunable (pops, bangs, bass, rasp, resonance, turbo, blow-off, engine brake ...). Plays on the phone via QR code (mixes with music; through CarPlay/Bluetooth; needs **Active Sound Phone Port**), **mixed into the CarPlay music on the head unit** (0.6.0, through the Equalizer's CarPlay filter; needs **Equalizer PCM DSP** 0.4.2 and the CarPlay switch in the Equalizer app), or through BMW's app channels OapGenericOverlay/OapGenericInterrupt (test; the car mutes them while CarPlay plays) or a free BMW media source (needs **Active Sound PCM Output**). |
 
-### Exterior lighting (use on private ground while parked)
+### Exterior lighting
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
@@ -98,7 +98,7 @@ Use lighting effects only while safely parked in P on private ground, with nobod
 
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
-| [**Phone Terminal**](apps/mgu_phone_terminal/README.md) | **0.1.7** | Advanced / privileged | Temporary phone-browser terminal with QR pairing, commands, output and file downloads. Uses root privileges; verify local reachability and access controls on your MGU before relying on it. |
+| [**Phone Terminal**](apps/mgu_phone_terminal/README.md) | **0.1.7** | Advanced | Temporary phone-browser terminal with QR pairing, commands, output and file downloads. Uses root privileges; verify local reachability and access controls on your MGU before relying on it. |
 
 ### Background components installed with apps
 
