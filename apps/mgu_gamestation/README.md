@@ -1,6 +1,16 @@
-# MGU GameStation 0.9.1
+# MGU GameStation 0.10.0
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs. Pong and the original Mineworks Tycoon mini-game are built in, requiring no ROM upload.
+
+## New in 0.10.0: box art
+
+The library shows games as tiles with their box art (three per row, two rows per page). Covers come from the
+[libretro-thumbnails](https://github.com/libretro-thumbnails) project, which names them after No-Intro / Redump titles:
+
+- **Car online** (Store → Settings → Wi-Fi): the covers of the games on screen download in the background. The exact file name is tried first, then the repository's index (cached for 30 days) is searched for the same title, preferring the same region and skipping betas and demos. A miss is retried after a week; no network pauses downloads for five minutes. **Settings → Box art → Only covers sent from a phone** turns this off.
+- **From the phone** (car offline is fine; the phone uses its own mobile data): Games panel → **Get covers** finds and sends every missing cover, scaled to 512 px. **Cover** on a game sends your own picture from the photo library.
+
+Covers are stored as PNG in `data/covers/<console>/` and deleted with their game. The renderer decodes them itself (X_PNG, mgu-render caps 512), at most 256 px a side, in 40 picture slots reused oldest first, and gets them again after a reconnect. Without that capability the tiles show the console tag as before.
 
 ## New in 0.9.1: Xbox and PlayStation controllers
 

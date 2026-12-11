@@ -471,7 +471,7 @@ async function testApp() {
     lib.add('nes', 'Battery.nes', nesRom(true));
     lib.add('nes', 'Plain.nes', nesRom(false));
 
-    const clicks = {}, hooks = {}, settings = {controllerMode: 'phones', theme: 'ice'}, grabs = [];
+    const clicks = {}, hooks = {}, settings = {controllerMode: 'phones', theme: 'ice', coverDownload: 'off'}, grabs = [];
     let frame = null, tick = null, speed = null, visible = true, focus = true, settingChange = () => {};
     const ctx = {
         log: quiet, dataDir: dir, spec: {version: '0.5.0'},
@@ -652,7 +652,7 @@ async function testApp() {
             const nds = path.join(APP, '../../native/gamestation-retro/nds.so');
             if (fs.existsSync(nds)) {
                 const writes = [];
-                ctx.display.gpu = {ready: true, native: true, info: {video: true, pixmaps: true}, imageUnavailable: () => '',
+                ctx.display.gpu = {ready: true, native: true, info: {video: true, pixmaps: true, png: true}, imageUnavailable: () => '',
                     imageStats: {submitted: 0, deferred: 0, error: ''}, sent: {image: new Map()}, dropImage() {},
                     _write(b) { writes.push(Buffer.from(b)); return true; }};
                 ctx.display.active = () => true;
@@ -685,6 +685,23 @@ async function testApp() {
                 assert.ok(writes.some(b => b.readUInt32LE(0) === 14 && b.readUInt32LE(8) === 75), 'video dropped on quit');
                 for (let i = 0; i < 200 && fs.existsSync(file); i++) await new Promise(r => setTimeout(r, 15));
                 assert.ok(!fs.existsSync(file), 'frame file removed after quit');
+                // Box art: the PNG goes to the renderer once (X_PNG), the tile draws it with op 18.
+                const {png} = require('./gamestation_covers.test');
+                fs.mkdirSync(path.join(dir, 'covers', 'nds'), {recursive: true});
+                fs.writeFileSync(path.join(dir, 'covers', 'nds', 'GS_Test.nds.png'), png(180, 160));
+                hooks.tab(PAGE.GAMES);
+                tick(); tick();
+                const pngs = writes.filter(b => b.readUInt32LE(0) === 0x4d520007);
+                assert.strictEqual(pngs.length, 1, 'cover sent once');
+                assert.strictEqual(pngs[0].readUInt32LE(8), 120);
+                assert.ok(pngs[0].slice(16, 24).equals(png(1, 1).slice(0, 8)), 'PNG payload');
+                let cover = -1;
+                for (let i = 0; i + 6 < frame.n; i++) if (frame.u[i] === 18 && frame.u[i + 6] === 120) { cover = i; break; }
+                assert.ok(cover >= 0, 'tile draws the cover');
+                assert.ok(Math.abs(frame.f[cover + 3] / frame.f[cover + 4] - 180 / 160) < 0.01, 'cover keeps its aspect');
+                ctx.display.gpu.info = {video: true, pixmaps: true, png: true};     // a renderer reconnect
+                tick();
+                assert.strictEqual(writes.filter(b => b.readUInt32LE(0) === 0x4d520007).length, 2, 'cover sent again after a reconnect');
                 delete ctx.display.gpu; delete ctx.display.active;
             }
         }

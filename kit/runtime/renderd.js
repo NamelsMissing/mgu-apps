@@ -183,7 +183,7 @@ class RenderClient extends EventEmitter {
                 const caps = p.readUInt32LE(8);
                 this.native = true;
                 this.info = { touch: !!(caps & 1), controller: !!(caps & 2), frontGate: !!(caps & 4),
-                    pixmaps: !!(caps & 8), video: !!(caps & 16),
+                    pixmaps: !!(caps & 8), video: !!(caps & 16), png: !!(caps & 512), caps,
                     maxPixmap: p.length >= 48 ? p.readUInt32LE(44) : 2048 };
             } else if (type === E.READY) {
                 this.ready = true; this.errLogged = false;

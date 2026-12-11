@@ -30,6 +30,9 @@ const TEST_IMAGE = 72, METRICS_ROWS = 10;
 // Direct video (0.9.0): native cores write frames to /dev/shm and mgu-render reads them itself.
 const VIDEO_ID = 75, VIDEO_REREGISTER_MS = 2000;
 const MSG_VIDEO = 13, MSG_DROP_VIDEO = 14;
+// Box art (0.10.0): PNG files the renderer decodes itself (X_PNG), in 40 picture ids reused oldest first.
+const X_PNG = 0x4d520007, COVER_FIRST = 120, COVER_SLOTS = 40, COVER_MAX = 256, COVER_UPLOADS_PER_TICK = 2;
+const {Covers} = require('./covers');
 const KEY_NAMES = {a: 'A', b: 'B', c: 'C', x: 'X', y: 'Y', l: 'L', r: 'R', start: 'START', select: 'SELECT'};
 
 mgu.run({
@@ -54,6 +57,10 @@ mgu.run({
         };
         const ui = makeUi(G, kitCanvas);
         const library = new Library(ctx.dataDir);
+        const covers = new Covers(ctx.dataDir, log);
+        // key -> {id, info, mtime, used}; info is the renderer connection's READY info (new on reconnect)
+        const coverPics = new Map();
+        let coverUploads = 0, coverAskedAt = 0, coverAskedKey = '';
         const idrive = new IDrivePad();
 
         let page = PAGE.GAMES, platform = 0, deleting = false, armed = null, notice = null;
@@ -172,6 +179,51 @@ mgu.run({
             b.writeUInt32LE(type, 0); b.writeUInt32LE(4 + len, 4); b.writeUInt32LE(id, 8);
             if (name) name.copy(b, 12);
             return !!client._write(b);
+        }
+        /** {id, w, h} of a game's box art shown by the renderer, or null (the console tag is drawn instead). */
+        function coverFor(kind, name) {
+            const info = covers.info(kind, name), client = gpu();
+            if (!info || !client || !client.ready || !client.native || !client.info || !client.info.png ||
+                typeof client._write !== 'function' || !gpuActive()) return null;
+            const key = kind + '/' + name, now = Date.now();
+            let pic = coverPics.get(key);
+            if (pic && pic.info === client.info && pic.mtime === info.mtime) {
+                pic.used = now;
+                return pic;
+            }
+            if (coverUploads >= COVER_UPLOADS_PER_TICK) return null;
+            let id = pic ? pic.id : 0;
+            if (!id) {
+                const taken = new Set(Array.from(coverPics.values()).map(p => p.id));
+                for (let i = 0; i < COVER_SLOTS && !id; i++) if (!taken.has(COVER_FIRST + i)) id = COVER_FIRST + i;
+                if (!id) {          // reuse the picture shown longest ago
+                    let oldest = null;
+                    coverPics.forEach((p, k) => { if (!oldest || p.used < oldest[1].used) oldest = [k, p]; });
+                    id = oldest[1].id;
+                    coverPics.delete(oldest[0]);
+                }
+            }
+            let png;
+            try { png = fs.readFileSync(info.file); } catch (_) { return null; }
+            const pad = (4 - (png.length & 3)) & 3, b = Buffer.alloc(16 + png.length + pad);
+            b.writeUInt32LE(X_PNG, 0); b.writeUInt32LE(8 + png.length + pad, 4);
+            b.writeUInt32LE(id, 8); b.writeUInt32LE(COVER_MAX, 12);
+            png.copy(b, 16);
+            if (!client._write(b)) return null;
+            coverUploads++;
+            const scale = Math.min(1, COVER_MAX / Math.max(info.w, info.h));
+            pic = {id, w: Math.max(1, Math.round(info.w * scale)), h: Math.max(1, Math.round(info.h * scale)),
+                info: client.info, mtime: info.mtime, used: now};
+            coverPics.set(key, pic);
+            return pic;
+        }
+        /** Ask for box art of the games on screen (car online; the phone can also send them). */
+        function askCovers(items) {
+            if (ctx.settings.get('coverDownload') === 'off' || !items.length) return;
+            const key = items.map(i => i.kind + '/' + i.name).join('|'), now = Date.now();
+            if (key === coverAskedKey && now - coverAskedAt < 60000) return;
+            coverAskedKey = key; coverAskedAt = now;
+            covers.request(items.filter(i => !byId[i.kind].builtIn && i.kind !== 'arcade'));
         }
         function registerDirect(force) {
             if (!direct || !direct.width) return;
@@ -456,6 +508,7 @@ mgu.run({
             if (session && session.kind === item.kind && session.name === item.name) quit();
             try {
                 library.remove(item.kind, item.name);
+                covers.remove(item.kind, item.name);
                 say('Deleted ' + item.title + '.');
                 log.info('[GameStation] deleted on the car: ' + key);
             } catch (e) { say('Could not delete: ' + e.message, 'error'); }
@@ -543,8 +596,10 @@ mgu.run({
         }
         const server = new ControllerServer(ctx.dataDir, {
             upload: (kind, name) => { refreshCounts(); say('Game added from a phone: ' + name); },
+            covers,
+            cover: (kind, name) => say('Cover added from a phone: ' + name),
             removing: (kind, name) => { if (session && session.kind === kind && session.name === name) quit(); },
-            removed: (kind, name) => { refreshCounts(); say('Deleted from a phone: ' + name); },
+            removed: (kind, name) => { covers.remove(kind, name); refreshCounts(); say('Deleted from a phone: ' + name); },
             command: (player, msg) => {
                 if (!session || !isPhonePlayer(player)) return;
                 if (msg.type === 'gameMenu') return toggleGameMenu();
@@ -758,7 +813,12 @@ mgu.run({
                     audioOn: audioOn(), volume: Number(ctx.settings.get('audioVolume')) || 0,
                     fps: running ? fps : undefined, videoFps: session.direct ? fps : videoFps, direct: !!session.direct};
             }
-            if (page === PAGE.GAMES) m.list = listOf();
+            if (page === PAGE.GAMES) {
+                m.list = listOf();
+                coverUploads = 0;
+                m.list.items = m.list.items.map(item => Object.assign({}, item, {cover: coverFor(item.kind, item.name)}));
+                askCovers(m.list.items);
+            }
             if (page === PAGE.PADS) m.pads = pads();
             if (page === PAGE.DIAG) m.diagnostics = diagnostics();
             return m;

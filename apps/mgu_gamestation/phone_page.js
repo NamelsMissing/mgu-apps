@@ -6,6 +6,9 @@
 // delete games. Plain ES5 in the browser: older phones and in-car browsers work too.
 const {platforms, extensions, byId} = require('./core_registry');
 const {padKeys} = require('./gamepad_map');
+const CM = require('./covers_match');
+const coverCode = ['coverStem', 'coverFileName', 'coverKey', 'coverTags', 'coverBest', 'coverUrl', 'coverIndexUrl', 'coverIndex']
+    .map(n => 'var ' + n + '=' + CM[n].toString() + ';').join('\n') + '\nvar COVER_REPOS=' + JSON.stringify(CM.COVER_REPOS) + ';';
 const romTypes = Object.keys(extensions);
 const names = romTypes.reduce((out, id) => Object.assign(out, {[id]: byId[id].short}), {});
 const suffix = romTypes.reduce((out, id) => {
@@ -71,6 +74,7 @@ header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:
 .row .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .m{color:var(--dim);font-size:12px}
 .del{background:none;border:1px solid #6b2b2b;color:var(--bad);border-radius:9px;padding:6px 11px;font:inherit;font-size:13px}
+.cov{background:none;border:1px solid var(--edge);color:var(--text);border-radius:9px;padding:6px 11px;font:inherit;font-size:13px}
 .empty{color:var(--dim);font-size:13px;padding:4px 2px}
 form{background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:14px;margin-top:10px}
 input[type=file]{width:100%;color:var(--text);margin:8px 0}
@@ -104,6 +108,7 @@ input[type=file]{width:100%;color:var(--text);margin:8px 0}
 <form id="upload"><b>Add a game you own</b><input type="file" id="rom" accept="${Object.keys(suffix).map(ext => '.' + ext).join(',')}" required>
 <button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB / DS 512 MiB / PlayStation 800 MiB.</p></form></div>
 <div><button class="hbtn" id="refresh">Refresh games</button>
+<button class="hbtn" id="covers">Get covers</button><input type="file" id="coverfile" accept="image/*" hidden>
 <button class="hbtn" id="log">Show diagnostic log</button>
 <a class="hbtn" id="export" hidden>Download log</a></div>
 <textarea id="diag-log" readonly hidden aria-label="Diagnostic log, select text to copy"></textarea></section>
@@ -184,7 +189,8 @@ function render(data){var l=$('list'),f=$('upload');l.innerHTML='';
    var d=document.createElement('button');d.className='del';d.textContent='Delete';d.onclick=function(){
     if(!confirm('Delete '+g.title+' from the car?'))return;
     fetch(api('/delete?platform='+kind+'&name='+encodeURIComponent(g.name)),{method:'POST'}).then(function(r){return r.text().then(function(t){if(!r.ok)throw Error(t)})}).then(load).catch(function(e){alert(e.message)})};
-   r.appendChild(t);r.appendChild(d);l.appendChild(r)})});
+   var c=document.createElement('button');c.className='cov';c.textContent='Cover';c.onclick=function(){pickCover(kind,g.name)};
+   r.appendChild(t);r.appendChild(c);r.appendChild(d);l.appendChild(r)})});
  l.appendChild(f)}
 function upload(file,kind,replace){var res=$('result');res.textContent='Uploading\\u2026';
  return fetch(api('/rom?platform='+kind+'&name='+encodeURIComponent(file.name)+(replace?'&replace=1':'')),{method:'POST',body:file}).then(function(r){return r.text().then(function(t){
@@ -195,6 +201,37 @@ $('upload').addEventListener('submit',function(e){e.preventDefault();var file=$(
 $('open').addEventListener('click',function(){release();$('games').className='open';load()});
 $('close').addEventListener('click',function(){$('games').className=''});
 $('refresh').addEventListener('click',load);
+// Box art: libretro-thumbnails via this phone's own internet, made a PNG of at most 512 px here.
+${coverCode}
+function toPng(blob){return new Promise(function(ok,no){var img=new Image(),u=URL.createObjectURL(blob);
+ img.onload=function(){var s=Math.min(1,512/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(img.width*s));c.height=Math.max(1,Math.round(img.height*s));
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
+  c.toBlob(function(b){b?ok(b):no(Error('Cannot convert the picture'))},'image/png')};
+ img.onerror=function(){URL.revokeObjectURL(u);no(Error('Not a picture'))};img.src=u})}
+function sendCover(kind,name,blob){return toPng(blob).then(function(png){
+ return fetch(api('/cover?platform='+kind+'&name='+encodeURIComponent(name)),{method:'POST',body:png})}).then(function(r){
+ return r.text().then(function(t){if(!r.ok)throw Error(t);return t})})}
+var coverIndexes={};
+function coverFor(g){var i=0;
+ function next(){if(i>=g.repos.length)return Promise.resolve(null);var repo=g.repos[i++];
+  return fetch(coverUrl(repo,coverStem(g.name))).then(function(r){if(r.ok)return r.blob();
+   var idx=coverIndexes[repo]||(coverIndexes[repo]=fetch(coverIndexUrl(repo)).then(function(x){if(!x.ok)throw Error('GitHub '+x.status);return x.json()}).then(coverIndex));
+   return idx.then(function(names){var t=coverBest(names,g.name);if(!t)return null;return fetch(coverUrl(repo,t)).then(function(x){return x.ok?x.blob():null})})
+  }).then(function(b){return b||next()})}
+ return next()}
+$('covers').addEventListener('click',function(){var res=$('result'),done=0,found=0;
+ fetch(api('/covers')).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(function(d){
+  var list=d.missing||[];if(!list.length){res.textContent='Every game has a cover.';return}
+  return list.reduce(function(p,g){return p.then(function(){res.textContent='Covers: '+done+' of '+list.length+' checked, '+found+' added\u2026';
+   return coverFor(g).then(function(b){done++;if(b)return sendCover(g.kind,g.name,b).then(function(){found++})}).catch(function(){done++})})},Promise.resolve())
+  .then(function(){res.textContent='Covers: '+found+' of '+list.length+' added'+(found<list.length?'. Tap Cover on a game to pick your own picture.':'.')})
+ }).catch(function(e){res.textContent='Covers: '+e.message})});
+var coverTarget=null;
+function pickCover(kind,name){coverTarget={kind:kind,name:name};$('coverfile').value='';$('coverfile').click()}
+$('coverfile').addEventListener('change',function(){var f=$('coverfile').files[0],t=coverTarget;if(!f||!t)return;
+ $('result').textContent='Sending cover\u2026';
+ sendCover(t.kind,t.name,f).then(function(m){$('result').textContent=m}).catch(function(e){$('result').textContent=e.message})});
 $('log').addEventListener('click',function(){
  fetch(api('/diagnostics')).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.text()}).then(function(t){
   $('diag-log').value=t;$('diag-log').hidden=false;$('export').href=api('/diagnostics?download=1');$('export').hidden=false;

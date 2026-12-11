@@ -154,6 +154,12 @@ class ControllerServer {
         if (req.method === 'GET' && q.pathname === '/roms') return json(res, 200, this.catalog());
         if (req.method === 'POST' && q.pathname === '/rom') return this.upload(req, res, q.query);
         if (req.method === 'POST' && q.pathname === '/delete') return this.remove(res, q.query);
+        if (req.method === 'GET' && q.pathname === '/covers' && this.events.covers) {
+            const games = [];
+            Object.keys(EXTENSIONS).forEach(kind => this.library.list(kind).forEach(g => games.push({kind, name: g.name})));
+            return json(res, 200, {missing: this.events.covers.missing(games), total: games.length});
+        }
+        if (req.method === 'POST' && q.pathname === '/cover' && this.events.covers) return this.cover(req, res, q.query);
         reply(res, 404, 'Not found');
     }
     catalog() {
@@ -258,6 +264,27 @@ class ControllerServer {
             reply(res, 201, 'Added ' + name + '. Pick it on the BMW screen.');
         });
         req.pipe(stream);
+    }
+    /** A box-art PNG for a game on the car (the phone fetched or converted it). */
+    cover(req, res, query) {
+        const kind = query.platform, name = String(query.name || '');
+        if (!EXTENSIONS[kind] || !this.library.list(kind).some(g => g.name === name)) return reply(res, 404, 'Game not found');
+        if (Number(req.headers['content-length'] || 0) > 2 * 1048576) return reply(res, 413, 'Cover too large (max 2 MiB)');
+        const parts = [];
+        let size = 0, failed = false;
+        req.on('data', d => {
+            size += d.length;
+            if (size > 2 * 1048576 && !failed) { failed = true; reply(res, 413, 'Cover too large (max 2 MiB)'); req.destroy(); return; }
+            if (!failed) parts.push(d);
+        });
+        req.on('end', () => {
+            if (failed) return;
+            try {
+                this.events.covers.save(kind, name, Buffer.concat(parts));
+                if (this.events.cover) this.events.cover(kind, name);
+                reply(res, 201, 'Cover saved for ' + name);
+            } catch (e) { reply(res, 400, e.message); }
+        });
     }
     remove(res, query) {
         const kind = query.platform, name = String(query.name || '');

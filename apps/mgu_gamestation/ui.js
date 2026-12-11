@@ -12,17 +12,24 @@ const W = 1600, H = 520;
 const TABS = ['Games', 'Playing', 'Controllers', 'Diagnostics'];
 const PAGE = {GAMES: 0, PLAY: 1, PADS: 2, DIAG: 3};
 const TOP = 52, EDGE = 24, FOOT_Y = 452, FOOT_H = 52;
-const LIST_COLS = 2, LIST_ROWS = 3, PAGE_SIZE = LIST_COLS * LIST_ROWS;
+const LIST_COLS = 3, LIST_ROWS = 2, PAGE_SIZE = LIST_COLS * LIST_ROWS;
 const IMAGE = 71;
 const VIDEO_ID = 75;
 // mgu-render op 19: x y w h radius id, the newest frame of a registered video in that rect.
-function videoOp(cv, id, x, y, w, h) {
+function videoOp(cv, id, x, y, w, h, op) {
     cv._grow(7);
     const i = cv.n;
-    cv.u[i] = 19;
+    cv.u[i] = op || 19;
     cv.f[i + 1] = x; cv.f[i + 2] = y; cv.f[i + 3] = w; cv.f[i + 4] = h; cv.f[i + 5] = 0;
     cv.u[i + 6] = id;
     cv.n += 7;
+}
+// mgu-render/1 op 18 (x y w h r id): a box-art picture the renderer decoded from PNG, aspect kept here.
+function coverOp(cv, cover, x, y, w, h) {
+    if (typeof cv._grow !== 'function') return false;
+    const s = Math.min(w / cover.w, h / cover.h), cw = cover.w * s, ch = cover.h * s;
+    videoOp(cv, cover.id, x + (w - cw) / 2, y + (h - ch) / 2, cw, ch, 18);
+    return true;
 }
 // The game picture: between the two side panels, full page height.
 const SIDE = 300, STAGE = {x: EDGE + SIDE + 16, y: TOP, w: W - 2 * (EDGE + SIDE + 16), h: H - TOP - 12};
@@ -153,7 +160,8 @@ function makeUi(G, colors) {
             cv.target(x, y, chipW, chipH, () => a.platform(i), 'PLATFORM_' + i, 10);
         });
         const platformRows = Math.ceil(m.platforms.length / columns);
-        const list = m.list, y0 = TOP + platformRows * (chipH + 6) + 10, rowH = 74, colW = (W - 2 * EDGE - 16) / LIST_COLS;
+        const list = m.list, y0 = TOP + platformRows * (chipH + 6) + 10, gapY = 10, gapX = 16;
+        const rowH = Math.floor((FOOT_Y - 14 - y0 - (LIST_ROWS - 1) * gapY) / LIST_ROWS), colW = (W - 2 * EDGE - (LIST_COLS - 1) * gapX) / LIST_COLS;
         const spec = m.platforms[m.platform];
         if (!list.total) {
             card(cv, EDGE, y0, W - 2 * EDGE, FOOT_Y - y0 - 14);
@@ -162,24 +170,29 @@ function makeUi(G, colors) {
                 W / 2, y0 + 105, 21, t.dim, {align: 'center', literal: true});
             button(cv, t, W / 2 - 170, y0 + 131, 340, 56, 'Open Controllers', () => a.open(PAGE.PADS), 'EMPTY_PADS', {primary: true});
         }
+        // Game tiles: box art on the left (the console tag until a cover exists), title, details, play.
         list.items.forEach((item, k) => {
             const col = k % LIST_COLS, row = Math.floor(k / LIST_COLS);
-            const x = EDGE + col * (colW + 16), y = y0 + row * (rowH + 10);
+            const x = EDGE + col * (colW + gapX), y = y0 + row * (rowH + gapY);
             const current = m.running && m.running.kind === item.kind && m.running.name === item.name;
             const armed = m.deleting && m.armed === item.kind + '/' + item.name;
+            const tint = m.deleting ? t.crit : t.accent2 || t.accent;
             card(cv, x, y, colW, rowH, current ? 0.13 : 0.07);
             if (current) cv.fillRect(x, y + 12, 4, rowH - 24, S);
-            cv.roundRect(x + 16, y + 14, 76, rowH - 28, 8, withAlpha(m.deleting ? t.crit : t.accent2 || t.accent, 0.14));
-            cv.text(spec.tag, x + 54, y + rowH / 2 + 7, 19, m.deleting ? t.crit : t.accent2 || t.accent, {align: 'center', font: 'bold', spacing: 1, literal: true});
-            label(cv, item.title, x + 110, y + 37, 24, t.text, colW - 200);
-            label(cv, item.detail, x + 110, y + 64, 17, t.dim, colW - 200);
+            const bx = x + 12, by = y + 10, bh = rowH - 20, bw = Math.round(bh * 0.95);
+            cv.roundRect(bx, by, bw, bh, 8, withAlpha(tint, 0.14));
+            if (!(item.cover && coverOp(cv, item.cover, bx, by, bw, bh)))
+                cv.text(spec.tag, bx + bw / 2, by + bh / 2 + 7, 19, tint, {align: 'center', font: 'bold', spacing: 1, literal: true});
+            const tx = bx + bw + 16, tw = colW - (tx - x) - (m.deleting ? 150 : 70);
+            paragraph(cv, item.title, tx, y + 34, 22, t.text, tw, 2);
+            label(cv, item.detail, tx, y + rowH - 16, 16, t.dim, tw);
             if (m.deleting) {
-                const bw = armed ? 150 : 120;
-                button(cv, t, x + colW - bw - 16, y + (rowH - 44) / 2, bw, 44, armed ? 'Confirm' : 'Delete',
+                const bw2 = armed ? 130 : 110;
+                button(cv, t, x + colW - bw2 - 12, y + (rowH - 44) / 2, bw2, 44, armed ? 'Confirm' : 'Delete',
                     () => a.remove(item), 'DEL_' + (list.start + k), {color: t.crit, primary: armed});
             } else {
-                cv.circle(x + colW - 44, y + rowH / 2, 22, withAlpha('#ffffff', 0.08));
-                playGlyph(cv, x + colW - 44, y + rowH / 2, 9, current ? S : t.text);
+                cv.circle(x + colW - 40, y + rowH / 2, 22, withAlpha('#ffffff', 0.08));
+                playGlyph(cv, x + colW - 40, y + rowH / 2, 9, current ? S : t.text);
                 cv.target(x, y, colW, rowH, () => a.play(item), 'GAME_' + (list.start + k), 10);
             }
         });
