@@ -6,7 +6,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const EventEmitter = require('events');
-const {Pong} = require('../apps/mgu_gamestation/arcade');
 const {NesGame} = require('../apps/mgu_gamestation/nes_core');
 const {GameBoyGame} = require('../apps/mgu_gamestation/gb_core');
 const {SnesGame, mask} = require('../apps/mgu_gamestation/snes_core');
@@ -60,24 +59,7 @@ function testCores() {
     assert.ok(count >= 5, 'expected video frames from all three console engines');
     assert.strictEqual(mask([{a: true}]), 0);
     assert.strictEqual(mask({a: true, up: true, select: true}), 0x2880);
-    const pong = new Pong();
-    pong.tick([{down: true}, {up: true}], 1);
-    assert.ok(pong.left > 225 && pong.right < 225);
-    pong.draw({roundRect() {}, fillRect() {}, text() {}, circle() {}}, 0, 0, 900, 450);
-    pong.setAudioEnabled(true);
-    pong.ballY = 12; pong.vy = -5;
-    pong.tick([{}, {}], 1);
-    assert.ok(pong.getAudioSamples().left.some(value => value !== 0), 'Pong wall bounce produces an effect');
-    pong.releaseInput();
-    pong.tick([{}, {}], 1);
-    assert.ok(pong.getAudioSamples().left.every(value => value === 0), 'no stale Pong effect after release');
-    pong.setAudioEnabled(false);
-    assert.strictEqual(pong.getAudioSamples(), null);
-    const solo = new Pong({cpuPlayer2: true});
-    solo.ballY = 400; solo.vx = 5;
-    solo.tick([{}, {}], 1);
-    assert.ok(solo.right > 225, 'Pong CPU must move the second paddle');
-    console.log('ok: NES, GB/Color, SNES video; SNES two pads; Pong two players');
+    console.log('ok: NES, GB/Color, SNES video; SNES two pads');
 }
 
 function segaRom(gameGear) {
@@ -225,10 +207,9 @@ function testIDrive() {
     assert.deepStrictEqual(padsForMode('hybrid', local, phones), [local, phones[1]]);
 
     const wheel = new IDrivePad({now: () => clock});
-    wheel.setPong(true); wheel.setEnabled(true);
+    wheel.setEnabled(true);
     wheel.raw(evt(4, 0, 0)); clock += 10; wheel.raw(evt(6, 0, 0));
-    assert.ok(wheel.buttons().down && !wheel.buttons().b,
-        'Pong rotating clockwise moves paddle down rather than pressing B');
+    assert.ok(wheel.buttons()[wheel.turnClockwise] && !wheel.buttons().down, 'rotating clockwise presses the mapped button');
     console.log('ok: iDrive tilt/press/rotation, long/double press, stale release, four controller modes');
 }
 

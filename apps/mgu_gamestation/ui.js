@@ -145,30 +145,96 @@ function makeUi(G, colors) {
         } else if (hint) label(cv, hint, EDGE + 4, FOOT_Y + 33, 19, t.dim, room - 8);
     }
 
-    /* ---------------- Games ---------------- */
-    function drawGames(cv, t, m, a) {
-        const S = t.sel || t.accent, columns = Math.ceil(m.platforms.length / 2);
-        const gap = 10, chipW = (W - 2 * EDGE - (columns - 1) * gap) / columns, chipH = 52;
-        m.platforms.forEach((p, i) => {
-            const x = EDGE + (i % columns) * (chipW + gap), y = TOP + Math.floor(i / columns) * (chipH + 6);
-            const on = i === m.platform;
-            card(cv, x, y, chipW, chipH, on ? 0.15 : 0.06);
-            if (on) cv.fillRect(x + 14, y + chipH - 4, chipW - 28, 3, S);
-            label(cv, p.short, x + 16, y + 23, 19, on ? t.text : t.dim, chipW - 32, {font: 'bold'});
-            label(cv, (p.id === 'arcade' ? '1 game' : p.count + (p.count === 1 ? ' game' : ' games')) + (p.experimental ? ' / Trial' : ''),
-                x + 16, y + 42, 15, t.dim, chipW - 32);
-            cv.target(x, y, chipW, chipH, () => a.platform(i), 'PLATFORM_' + i, 10);
+    /* ---------------- Games: console overview (home) and one console's games ---------------- */
+    // Card colour and a short line per console (home page, like a console shelf).
+    const LOOK = {
+        nes: ['#d9304f', '8-bit home console'], snes: ['#5b3fd1', '16-bit home console'], gb: ['#5fae2e', 'Handheld, also in colour'],
+        gba: ['#3f5fe0', '32-bit handheld'], genesis: ['#2f6fe6', '16-bit home console'], ps1: ['#7a3fd8', 'Disc console'],
+        n64: ['#e0912a', '64-bit home console'], nds: ['#6d7a8c', 'Dual-screen handheld'], sms: ['#c43a3a', '8-bit home console'],
+        gg: ['#3a8f8f', '8-bit handheld'], a26: ['#9a6a3a', 'Classic console'], a78: ['#8a4a2a', 'Classic console'],
+        pce: ['#e05a2a', 'Home console'], vb: ['#b0202a', '3D handheld'], ws: ['#2f8fb0', 'Handheld'], ngp: ['#3f4fa0', 'Handheld'],
+        chip8: ['#4a8f6a', 'Interpreter programs'],
+    };
+    const HOME_COLS = 5, HOME_ROWS = 2, HOME_SIZE = HOME_COLS * HOME_ROWS, SHELF = 360;
+    function drawHome(cv, t, m, a) {
+        const S = t.sel || t.accent, y0 = TOP + 6, bottom = FOOT_Y - 14;
+        // Left: the game to go back to (running or last played).
+        const g = m.resume && Object.assign({color: (LOOK[m.resume.kind] || [])[0]}, m.resume);
+        cv.roundRect(EDGE, y0, SHELF, bottom - y0, 16, withAlpha(g && g.color || S, 0.22));
+        cv.strokeRoundRect(EDGE, y0, SHELF, bottom - y0, 16, 1.5, withAlpha(g && g.color || S, 0.5));
+        if (g) {
+            label(cv, g.state, EDGE + 20, y0 + 30, 15, t.dim, 160, {font: 'bold', spacing: 1.5});
+            cv.roundRect(EDGE + SHELF - 20 - 130, y0 + 12, 130, 26, 13, withAlpha(g.color || S, 0.35));
+            label(cv, g.console, EDGE + SHELF - 85, y0 + 30, 14, t.text, 120, {font: 'bold', align: 'center'});
+            const bh = 200, bw = 180, bx = EDGE + (SHELF - bw) / 2, by = y0 + 48;
+            if (!(g.cover && coverOp(cv, g.cover, bx, by, bw, bh))) {
+                cv.roundRect(bx, by, bw, bh, 10, withAlpha('#000000', 0.25));
+                cv.text(g.tag, bx + bw / 2, by + bh / 2 + 8, 26, t.text, {align: 'center', font: 'bold', literal: true});
+            }
+            paragraph(cv, g.title, EDGE + 24, by + bh + 34, 23, t.text, SHELF - 48, 2, {font: 'bold'});
+            button(cv, t, EDGE + 20, bottom - 72, SHELF - 40, 56, g.running ? 'Back to game' : 'Continue',
+                g.running ? () => a.open(PAGE.PLAY) : a.resumeLast, g.running ? 'TO_GAME' : 'CONTINUE', {primary: true, off: !g.running && !m.allowed});
+        } else {
+            cv.text('Welcome', EDGE + SHELF / 2, y0 + 110, 30, t.text, {align: 'center', font: 'bold', literal: true});
+            paragraph(cv, 'Scan a code in Controllers with your phone and add games you own. They appear under their console.',
+                EDGE + 28, y0 + 160, 19, t.dim, SHELF - 56, 5);
+            button(cv, t, EDGE + 20, bottom - 72, SHELF - 40, 56, 'Add games', () => a.open(PAGE.PADS), 'EMPTY_PADS', {primary: true});
+        }
+        // Right: console cards, consoles with games first.
+        const gx = EDGE + SHELF + 16, gw = W - EDGE - gx, gap = 12;
+        const cw = (gw - (HOME_COLS - 1) * gap) / HOME_COLS, ch = (bottom - y0 - (HOME_ROWS - 1) * gap) / HOME_ROWS;
+        const pages = Math.max(1, Math.ceil(m.consoles.length / HOME_SIZE)), page = Math.min(pages - 1, m.homePage || 0);
+        m.consoles.slice(page * HOME_SIZE, page * HOME_SIZE + HOME_SIZE).forEach((c, k) => {
+            const x = gx + (k % HOME_COLS) * (cw + gap), y = y0 + Math.floor(k / HOME_COLS) * (ch + gap);
+            const look = LOOK[c.id] || [S, ''], col = look[0], empty = !c.count;
+            cv.roundRect(x, y, cw, ch, 14, withAlpha(col, empty ? 0.32 : 0.62));
+            cv.roundRect(x, y, cw, 6, 3, withAlpha('#ffffff', empty ? 0.08 : 0.18));
+            if (c.playing) cv.strokeRoundRect(x, y, cw, ch, 14, 3, t.warn || S);
+            label(cv, c.short, x + 14, y + 30, 19, t.text, cw - 28, {font: 'bold'});
+            label(cv, look[1], x + 14, y + 50, 13, withAlpha('#ffffff', 0.7), cw - 28);
+            // Up to three covers, fanned to the right.
+            const covers = c.covers.filter(Boolean), th = Math.min(84, ch - 96), tw = Math.round(th * 0.75);
+            covers.slice(0, 3).reverse().forEach((pic, i, all) => {
+                const n = all.length - 1 - i;
+                coverOp(cv, pic, x + cw - 14 - tw - n * (tw * 0.45), y + ch - 16 - th - n * 3, tw, th);
+            });
+            if (c.playing) {
+                cv.roundRect(x + 12, y + ch - 66, 78, 24, 12, t.warn || S);
+                cv.text('PLAYING', x + 51, y + ch - 49, 12, '#05070a', {align: 'center', font: 'bold', spacing: 1, literal: true});
+            }
+            if (empty) label(cv, 'Empty', x + 14, y + ch - 18, 15, withAlpha('#ffffff', 0.6), cw - 28);
+            else {
+                cv.text(String(c.count), x + 14, y + ch - 16, 28, t.text, {font: 'bold', literal: true});
+                label(cv, c.count === 1 ? 'game' : 'games', x + 22 + cv.textWidth(String(c.count), 28, {font: 'bold', literal: true}),
+                    y + ch - 18, 14, withAlpha('#ffffff', 0.75), 70);
+            }
+            cv.target(x, y, cw, ch, () => a.platform(c.index), 'PLATFORM_' + c.index, 14);
         });
-        const platformRows = Math.ceil(m.platforms.length / columns);
-        const list = m.list, y0 = TOP + platformRows * (chipH + 6) + 10, gapY = 10, gapX = 16;
+        const total = m.consoles.reduce((n, c) => n + c.count, 0);
+        footer(cv, t, m, !m.allowed ? m.lockHint : total + (total === 1 ? ' game' : ' games') + ' on ' +
+            m.consoles.filter(c => c.count).length + ' consoles' + (pages > 1 ? '  ·  page ' + (page + 1) + ' of ' + pages : ''), [
+            pages > 1 && {text: 'Previous', w: 170, key: 'HOME_PREV', run: () => a.homeTurn(-1), off: page === 0},
+            pages > 1 && {text: 'Next', w: 130, key: 'HOME_NEXT', run: () => a.homeTurn(1), off: page >= pages - 1},
+            a.refresh && {text: 'Refresh', w: 125, key: 'REFRESH', run: a.refresh},
+        ]);
+    }
+    function drawGames(cv, t, m, a) {
+        if (m.home) return drawHome(cv, t, m, a);
+        const S = t.sel || t.accent, spec = m.platforms[m.platform], look = LOOK[spec.id] || [S, ''];
+        // Header: back to the consoles, the console's name and count.
+        button(cv, t, EDGE, TOP + 4, 170, 48, 'Consoles', a.home, 'HOME');
+        cv.roundRect(EDGE + 186, TOP + 4, 8, 48, 4, look[0]);
+        label(cv, spec.title, EDGE + 206, TOP + 30, 24, t.text, 700, {font: 'bold'});
+        label(cv, (look[1] ? look[1] + '  ·  ' : '') + spec.count + (spec.count === 1 ? ' game' : ' games') + (spec.experimental ? '  ·  Trial' : ''),
+            EDGE + 206, TOP + 50, 15, t.dim, 700);
+        const list = m.list, y0 = TOP + 64, gapY = 10, gapX = 16;
         const rowH = Math.floor((FOOT_Y - 14 - y0 - (LIST_ROWS - 1) * gapY) / LIST_ROWS), colW = (W - 2 * EDGE - (LIST_COLS - 1) * gapX) / LIST_COLS;
-        const spec = m.platforms[m.platform];
         if (!list.total) {
             card(cv, EDGE, y0, W - 2 * EDGE, FOOT_Y - y0 - 14);
-            cv.text('No ' + spec.short + ' games yet', W / 2, y0 + 65, 32, t.text, {align: 'center', font: 'bold', literal: true});
+            cv.text('No ' + spec.short + ' games yet', W / 2, y0 + 85, 32, t.text, {align: 'center', font: 'bold', literal: true});
             cv.text('Open Controllers, scan a QR code with your phone and upload a game you own.',
-                W / 2, y0 + 105, 21, t.dim, {align: 'center', literal: true});
-            button(cv, t, W / 2 - 170, y0 + 131, 340, 56, 'Open Controllers', () => a.open(PAGE.PADS), 'EMPTY_PADS', {primary: true});
+                W / 2, y0 + 125, 21, t.dim, {align: 'center', literal: true});
+            button(cv, t, W / 2 - 170, y0 + 155, 340, 56, 'Open Controllers', () => a.open(PAGE.PADS), 'EMPTY_PADS', {primary: true});
         }
         // Game tiles: box art on the left (the console tag until a cover exists), title, details, play.
         list.items.forEach((item, k) => {
@@ -176,13 +242,13 @@ function makeUi(G, colors) {
             const x = EDGE + col * (colW + gapX), y = y0 + row * (rowH + gapY);
             const current = m.running && m.running.kind === item.kind && m.running.name === item.name;
             const armed = m.deleting && m.armed === item.kind + '/' + item.name;
-            const tint = m.deleting ? t.crit : t.accent2 || t.accent;
+            const tint = m.deleting ? t.crit : look[0];
             card(cv, x, y, colW, rowH, current ? 0.13 : 0.07);
             if (current) cv.fillRect(x, y + 12, 4, rowH - 24, S);
             const bx = x + 12, by = y + 10, bh = rowH - 20, bw = Math.round(bh * 0.95);
-            cv.roundRect(bx, by, bw, bh, 8, withAlpha(tint, 0.14));
+            cv.roundRect(bx, by, bw, bh, 8, withAlpha(tint, 0.2));
             if (!(item.cover && coverOp(cv, item.cover, bx, by, bw, bh)))
-                cv.text(spec.tag, bx + bw / 2, by + bh / 2 + 7, 19, tint, {align: 'center', font: 'bold', spacing: 1, literal: true});
+                cv.text(spec.tag, bx + bw / 2, by + bh / 2 + 7, 19, t.text, {align: 'center', font: 'bold', spacing: 1, literal: true});
             const tx = bx + bw + 16, tw = colW - (tx - x) - (m.deleting ? 150 : 70);
             paragraph(cv, item.title, tx, y + 34, 22, t.text, tw, 2);
             label(cv, item.detail, tx, y + rowH - 16, 16, t.dim, tw);
@@ -196,18 +262,18 @@ function makeUi(G, colors) {
                 cv.target(x, y, colW, rowH, () => a.play(item), 'GAME_' + (list.start + k), 10);
             }
         });
-        const paged = list.pages > 1, arcade = spec.id === 'arcade' || spec.builtIn === true;
+        const paged = list.pages > 1;
         const hint = !m.allowed ? m.lockHint : m.deleting ? 'Delete keeps battery saves and save states. Press Delete twice.' :
             list.total ? list.total + (list.total === 1 ? ' game' : ' games') + (paged ? '  ·  page ' + (list.page + 1) + ' of ' + list.pages : '') +
-            (arcade ? '' : '  ·  in-game saves are kept automatically') : '';
+            '  ·  in-game saves are kept automatically' : '';
         const last = !m.deleting && m.last && !m.running ? m.last : null;
         footer(cv, t, m, hint, [
             paged && {text: 'Previous', w: 170, key: 'PREV', run: () => a.turn(-1), off: list.page === 0},
             paged && {text: 'Next', w: 130, key: 'NEXT', run: () => a.turn(1), off: list.page >= list.pages - 1},
             m.running && !m.deleting && {text: 'Back to game', w: 250, key: 'TO_GAME', run: () => a.open(PAGE.PLAY), primary: true},
             last && {text: 'Continue ' + last.title, w: 330, key: 'CONTINUE', run: a.resumeLast, primary: true, off: !m.allowed},
-            a.refresh && !arcade && !m.deleting && {text: 'Refresh', w: 125, key: 'REFRESH', run: a.refresh},
-            !arcade && list.total && {text: m.deleting ? 'Done' : 'Delete games', w: m.deleting ? 130 : 220, key: 'DELETE_MODE', run: a.toggleDelete,
+            a.refresh && !m.deleting && {text: 'Refresh', w: 125, key: 'REFRESH', run: a.refresh},
+            list.total && {text: m.deleting ? 'Done' : 'Delete games', w: m.deleting ? 130 : 220, key: 'DELETE_MODE', run: a.toggleDelete,
                 color: m.deleting ? null : t.crit},
         ]);
     }
@@ -225,16 +291,11 @@ function makeUi(G, colors) {
 
     function picture(cv, g, a, box, exact) {
         cv.fillRect(box.x, box.y, box.w, box.h, '#000000');
-        if (!g.arcade && !g.width) return;
-        if (g.arcade && !exact && (!g.scale || g.scale === 'fit')) {
-            a.drawArcade(cv, box.x, box.y, box.w, box.h);
-            return;
-        }
-        const r = fitRect(box, g.arcade ? 900 : g.width, g.arcade ? 450 : g.height, g.scale,
+        if (!g.width) return;
+        const r = fitRect(box, g.width, g.height, g.scale,
             exact && cv.place ? cv.place.scale : 1);
         if (g.scale === 'crop') cv.clip(box.x, box.y, box.w, box.h);
-        if (g.arcade) a.drawArcade(cv, r.x, r.y, r.w, r.h, true);
-        else if (g.direct && typeof cv._grow === 'function') videoOp(cv, VIDEO_ID, r.x, r.y, r.w, r.h);
+        if (g.direct && typeof cv._grow === 'function') videoOp(cv, VIDEO_ID, r.x, r.y, r.w, r.h);
         else cv.image(IMAGE, r.x, r.y, r.w, r.h);
         if (a.pictureRect) a.pictureRect(g.scale === 'crop' ? {x: Math.max(r.x, box.x), y: Math.max(r.y, box.y),
             w: Math.min(r.w, box.w), h: Math.min(r.h, box.h), full: r} : r);
@@ -322,9 +383,9 @@ function makeUi(G, colors) {
         button(cv, t, bx, TOP + 104, bw, 56, 'Games', () => a.open(PAGE.GAMES), 'TO_GAMES');
         button(cv, t, bx, TOP + 172, bw, 56, 'Controllers', () => a.open(PAGE.PADS), 'TO_PADS');
         button(cv, t, bx, TOP + 240, bw, 56, 'Quit game', a.quit, 'QUIT', {color: t.crit});
-        cv.text(g.states ? 'SAVE SLOTS IN DIAGNOSTICS' : g.saved ? 'SAVES ARE KEPT' : g.arcade ? 'ARCADE' : 'NO BATTERY SAVE', bx + bw / 2, TOP + 336, 14, t.dim,
+        cv.text(g.states ? 'SAVE SLOTS IN DIAGNOSTICS' : g.saved ? 'SAVES ARE KEPT' : 'NO BATTERY SAVE', bx + bw / 2, TOP + 336, 14, t.dim,
             {align: 'center', font: 'bold', spacing: 2, literal: true});
-        if (g.fps !== undefined) cv.text(g.fps + ' EMU FPS' + (g.arcade ? '' : ' / ' + g.videoFps + ' VIDEO') + (g.audio === 'PCM' ? ' / PCM' : ''), bx + bw / 2, TOP + 364, 14, g.fps < 40 ? t.warn : t.dim,
+        if (g.fps !== undefined) cv.text(g.fps + ' EMU FPS / ' + g.videoFps + ' VIDEO' + (g.audio === 'PCM' ? ' / PCM' : ''), bx + bw / 2, TOP + 364, 14, g.fps < 40 ? t.warn : t.dim,
             {align: 'center', font: 'num', literal: true});
         if (m.notice) paragraph(cv, m.notice.text, bx, TOP + 400, 16, m.notice.level === 'info' ? t.dim : t.warn, bw, 3);
     }

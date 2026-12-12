@@ -203,15 +203,6 @@ async function test() {
                 sendImage('native-' + id, image.pixels, image.w, image.h);
             }
         }
-        const pong = byId.arcade.create(null, null, {});
-        const output = client('pong', true, 8);
-        const pongFrame = new Recorder(W, H).clear([17, 34, 51, 255]);
-        pong.tick([{down: true}, {up: true}], 1);
-        pong.draw(pongFrame, 0, 0, W, H);
-        output.c.frame(pongFrame);
-        output.c.close();
-        assert.strictEqual(output.c.imageStats.submitted, 0);
-        if (renderer) assert.notDeepStrictEqual(pixel(replay(output.file), W / 2, H / 2, 0), [17, 34, 51, 255]);
         console.log('ok: native pixmap capability, RGBA, updates, release and legacy protocol; NES and Master System' +
             (renderer ? ', plus MGU renderer offscreen replay' : ' (wire only)'));
     } finally {

@@ -12,7 +12,7 @@ const STALL_MS = 1500;               // a single frame this slow pauses at once
 
 class Session {
     /**
-     * game: a core (tick, stop, optional sram, draw for Pong); kind/name: what it is;
+     * game: a core (tick, stop, optional sram); kind/name: what it is;
      * options: {now, store(kind, name, bytes), log}
      */
     constructor(game, kind, name, options) {
@@ -47,7 +47,6 @@ class Session {
         this.fresh = false;
         return this.frame;
     }
-    get arcade() { return typeof this.game.draw === 'function'; }
 
     /** Pause (reason: 'user', 'overload', 'error'); keeps the game and saves its battery RAM. */
     pause(reason, detail) {
@@ -80,15 +79,6 @@ class Session {
         if (!this.last) { this.last = now - this.frameMs; }
         const elapsed = now - this.last;
         this.last = now;
-        if (this.arcade) {
-            // Pong moves by time: one tick per screen frame, scaled to 60 Hz steps.
-            this.run(() => {
-                this.game.tick(pads, Math.max(0.5, Math.min(2, elapsed / FRAME_MS)));
-                this.sendAudio();
-            });
-            if (!this.paused && now - this.lastSaveAt >= AUTOSAVE_MS) this.save();
-            return 1;
-        }
         const due = Math.max(0, elapsed) / this.frameMs + this.carry + 1e-6;
         const count = Math.min(MAX_CATCH_UP, Math.floor(due));
         this.carry = due >= MAX_CATCH_UP + 1 ? 0 : due - count;      // too far behind: drop the rest

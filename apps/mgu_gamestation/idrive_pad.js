@@ -24,7 +24,7 @@ class IDrivePad {
         this.now = o.now || Date.now;
         this.turnClockwise = o.turnClockwise || 'b';
         this.turnCounterclockwise = o.turnCounterclockwise || 'x';
-        this.enabled = false; this.pong = false;
+        this.enabled = false;
         this.lastSeen = 0; this.pos = null; this.dir = null;
         this.pressed = false; this.pressedAt = 0; this.lastPressAt = -1e9;
         this.pulses = {};
@@ -45,7 +45,6 @@ class IDrivePad {
             this.lastPressAt = -1e9;
         }
     }
-    setPong(on) { this.pong = !!on; }
     live() { return this.lastSeen !== 0 && this.now() - this.lastSeen < 1600; }
     pulse(key, duration) {
         const end = this.now() + duration;
@@ -63,11 +62,9 @@ class IDrivePad {
             if (this.pos !== null) {
                 const steps = ((pos - this.pos + 32768) & 0xffff) - 32768;
                 if (this.enabled && steps !== 0 && Math.abs(steps) <= 64) {
-                    // Pong: the physical knob moves the paddle. Consoles:
-                    // each detent generates a momentary mapped button press.
-                    const key = this.pong ? steps > 0 ? 'down' : 'up' :
-                        steps > 0 ? this.turnClockwise : this.turnCounterclockwise;
-                    this.pulse(key, Math.min(550, 130 + Math.abs(steps) * (this.pong ? 70 : 20)));
+                    // Each detent generates a momentary mapped button press.
+                    const key = steps > 0 ? this.turnClockwise : this.turnCounterclockwise;
+                    this.pulse(key, Math.min(550, 130 + Math.abs(steps) * 20));
                 }
             }
             this.pos = pos;

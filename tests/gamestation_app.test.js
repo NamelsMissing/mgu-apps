@@ -108,7 +108,7 @@ function testLibrary() {
         fs.writeFileSync(stateFile, JSON.stringify(data));
         assert.throws(() => lib.loadState('chip8', hash, 1), /Incompatible/);
         lib.remember('arcade', 'pong');
-        assert.strictEqual(lib.last().title, 'Pong');
+        assert.strictEqual(lib.last(), null, 'no built-in games any more');
     } finally { rmrf(dir); }
     console.log('ok: library add / replace / list / delete, saves, last game');
 }
@@ -169,11 +169,6 @@ function testSession() {
     assert.strictEqual(t.take().pixels, b);
     assert.strictEqual(t.discarded, 1);
     assert.strictEqual(t.take(), null);
-    // arcade: one time-scaled tick per screen frame
-    let delta = 0;
-    const pong = new Session({tick(p, d) { delta = d; }, draw() {}, stop() {}}, 'arcade', 'pong', {now: () => clock});
-    pong.step([{}, {}], true); clock += 33; pong.step([{}, {}], true);
-    assert.ok(delta > 1.9 && delta <= 2, 'Pong moves by elapsed time');
     let at = 100, played = 0, coreTicks = 0;
     const timed = new Session({
         tick() { coreTicks++; },
@@ -372,10 +367,9 @@ function render(name, model, theme) {
 function testUi() {
     const calls = [];
     const a = {};
-    ['open', 'platform', 'turn', 'play', 'resumeLast', 'toggleDelete', 'remove', 'togglePause', 'quit', 'nextMode'].forEach(n => {
+    ['open', 'platform', 'turn', 'play', 'resumeLast', 'toggleDelete', 'remove', 'togglePause', 'quit', 'nextMode', 'home', 'homeTurn'].forEach(n => {
         a[n] = arg => calls.push([n, arg]);
     });
-    a.drawArcade = (cv, x, y, w, h) => calls.push(['arcade', x, y, w, h]);
     uiActions = a;
     const keys = cv => cv.targets.map(t => t.key);
     const press = (cv, key) => cv.targets.find(t => t.key === key).run();
@@ -388,12 +382,23 @@ function testUi() {
     const list = (n, page) => ({items: games(n).slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE), page,
         pages: Math.max(1, Math.ceil(n / PAGE_SIZE)), start: page * PAGE_SIZE, total: n});
 
-    let cv = render('games', base({list: list(9, 0), last: {kind: 'nes', name: 'g3.nes', title: 'Game 4'}}));
-    assert.deepStrictEqual(keys(cv), [...PLATFORMS.map((_, i) => 'PLATFORM_' + i),
-        'GAME_0', 'GAME_1', 'GAME_2', 'GAME_3', 'GAME_4', 'GAME_5', 'NEXT', 'CONTINUE', 'DELETE_MODE'],
-        'platforms, then the games, then the footer (the knob walks them in this order)');
-    press(cv, 'GAME_2'); press(cv, 'NEXT'); press(cv, 'PLATFORM_2'); press(cv, 'CONTINUE');
-    assert.deepStrictEqual(calls.splice(0).map(c => c[0]), ['play', 'turn', 'platform', 'resumeLast']);
+    // Home: the game to go back to, then the console cards (consoles with games first), then paging.
+    const consoles = platforms.map((p, index) => ({index, id: p.id, short: p.short, count: p.count, playing: index === 0, covers: []}))
+        .sort((x, y) => (y.count ? 1 : 0) - (x.count ? 1 : 0) || x.index - y.index);
+    let cv = render('games_home', base({home: true, homePage: 0, consoles, running: {kind: 'nes', name: 'g0.nes'},
+        resume: {kind: 'nes', name: 'g0.nes', title: 'Game 1', running: true, state: 'PAUSED', console: 'NES', tag: 'NES'}}));
+    assert.deepStrictEqual(keys(cv), ['TO_GAME', ...consoles.slice(0, 10).map(c => 'PLATFORM_' + c.index), 'HOME_NEXT']);
+    assert.deepStrictEqual(consoles.slice(0, 4).map(c => c.index), [0, 2, 3, 1], 'consoles with games first');
+    press(cv, 'PLATFORM_2'); press(cv, 'HOME_NEXT'); press(cv, 'TO_GAME');
+    assert.deepStrictEqual(calls.splice(0).map(c => c[0]), ['platform', 'homeTurn', 'open']);
+    cv.targets.forEach(t => assert.ok(t.x >= 0 && t.y >= 0 && t.x + t.w <= W && t.y + t.h <= H, t.key + ' on the page'));
+    cv = render('games_home_new', base({home: true, homePage: 1, consoles, resume: null}));
+    assert.deepStrictEqual(keys(cv), ['EMPTY_PADS', ...consoles.slice(10).map(c => 'PLATFORM_' + c.index), 'HOME_PREV']);
+    // One console: back to the consoles, the games, then the footer (the knob walks them in this order).
+    cv = render('games', base({list: list(9, 0), last: {kind: 'nes', name: 'g3.nes', title: 'Game 4'}}));
+    assert.deepStrictEqual(keys(cv), ['HOME', 'GAME_0', 'GAME_1', 'GAME_2', 'GAME_3', 'GAME_4', 'GAME_5', 'NEXT', 'CONTINUE', 'DELETE_MODE']);
+    press(cv, 'GAME_2'); press(cv, 'NEXT'); press(cv, 'HOME'); press(cv, 'CONTINUE');
+    assert.deepStrictEqual(calls.splice(0).map(c => c[0]), ['play', 'turn', 'home', 'resumeLast']);
     cv.targets.forEach(t => assert.ok(t.x >= 0 && t.y >= 0 && t.x + t.w <= W && t.y + t.h <= H, t.key + ' on the page'));
 
     cv = render('games_delete', base({list: list(9, 1), deleting: true, armed: 'nes/g7.nes'}), THEMES.m_tricolour);
@@ -405,7 +410,7 @@ function testUi() {
     assert.ok(keys(cv).indexOf('CONTINUE') < 0, 'Continue is off while moving');
 
     const game = extra => Object.assign({title: 'Game 1', platform: 'NINTENDO', paused: false, reason: '', detail: '',
-        focus: true, arcade: false, width: 256, height: 240, saved: true, fps: 58,
+        focus: true, width: 256, height: 240, saved: true, fps: 58,
         players: [{label: 'iDrive controller', ok: true, state: 'Ready'}, {label: 'Phone (player 2)', ok: false, wait: true, state: 'Scan the code'}],
         help: 'iDrive: push = D-pad · press = A · hold = SELECT · double press = START · turn right = B · turn left = X.'}, extra);
     cv = render('playing', base({page: PAGE.PLAY, game: game(), running: {kind: 'nes', name: 'g0.nes'}}));
@@ -414,8 +419,6 @@ function testUi() {
     render('playing_overload', base({page: PAGE.PLAY, game: game({paused: true, reason: 'overload', detail: '61 ms per frame', width: 512, height: 208, fps: 12})}), THEMES.amber);
     cv = render('playing_moving', base({page: PAGE.PLAY, allowed: false, lock: 'nosignal', lockHint: 'Waiting for a valid vehicle-speed signal.', game: game()}));
     assert.ok(keys(cv).indexOf('PAUSE') < 0, 'cannot resume while the car is not parked');
-    render('playing_pong', base({page: PAGE.PLAY, game: game({arcade: true, title: 'Pong', platform: 'BUILT-IN GAMES', width: 0, height: 0, saved: false})}));
-    assert.ok(calls.some(c => c[0] === 'arcade' && c[3] === STAGE.w), 'Pong draws in the stage');
     calls.splice(0);
     cv = render('playing_none', base({page: PAGE.PLAY, last: {kind: 'gb', name: 'x.gb', title: 'X'}}));
     assert.deepStrictEqual(keys(cv), ['EMPTY_GAMES', 'CONTINUE']);
@@ -453,7 +456,7 @@ function testUi() {
     assert.strictEqual(icon.readUInt32BE(20), 140);
     assert.strictEqual(icon[25], 6, 'BMW app icon retains its RGBA canvas');
 
-    console.log('ok: car UI pages (games, delete mode, playing, paused, Pong, controllers) and knob order');
+    console.log('ok: car UI pages (console overview, games, delete mode, playing, paused, controllers) and knob order');
 }
 
 /* ---------------- main.js against a stand-in for the kit ---------------- */
@@ -516,10 +519,12 @@ async function testApp() {
         const manifest = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
         assert.deepStrictEqual(manifest.screens[0].buttons.map(b => b[0]).filter(id => id !== 'BTN_SETTINGS').sort(), Object.keys(clicks).sort(),
             'every bar button in app.json has a handler');
-        assert.ok(keys().indexOf('GAME_0') >= 0, 'NES games listed first');
+        assert.ok(keys().indexOf('PLATFORM_0') >= 0 && keys().indexOf('GAME_0') < 0, 'opens on the console overview');
+        press('PLATFORM_0');
+        assert.ok(keys().indexOf('GAME_0') >= 0 && keys().indexOf('HOME') >= 0, 'NES games');
         // no speed signal: nothing starts
         press('GAME_0');
-        assert.ok(keys().indexOf('PLATFORM_0') >= 0, 'still on Games without a speed signal');
+        assert.ok(keys().indexOf('GAME_0') >= 0, 'still on Games without a speed signal');
         parked();
         press('GAME_0');                                    // Battery.nes
         assert.deepStrictEqual(keys(), ['PAUSE', 'TO_GAMES', 'TO_PADS', 'QUIT'], 'Playing page');
@@ -568,6 +573,7 @@ async function testApp() {
         assert.strictEqual(settings.controllerMode, 'hybrid');
         // delete the running game on the car: two presses, the game stops first
         hooks.tab(PAGE.GAMES);
+        press('PLATFORM_0');
         press('DELETE_MODE');
         press('DEL_0'); press('DEL_0');
         assert.ok(!fs.existsSync(path.join(dir, 'roms', 'nes', 'Battery.nes')));
@@ -584,11 +590,12 @@ async function testApp() {
         clicks.BTN_PAIR();
         assert.ok(keys().indexOf('MODE') >= 0, 'BTN_PAIR opens Controllers');
         clicks.BTN_PLATFORM();
-        assert.ok(keys().indexOf('PLATFORM_1') >= 0);
-        // Arcade
-        hooks.tab(PAGE.GAMES); press('PLATFORM_3'); press('GAME_0');
+        assert.ok(keys().indexOf('HOME') >= 0, 'BTN_PLATFORM opens the next console');
+        // Display modes and the game menu, with a freshly started game (the paused one quits first)
+        hooks.tab(PAGE.PLAY); press('QUIT');
+        hooks.tab(PAGE.GAMES); press('PLATFORM_0'); press('GAME_0');
         tick(); await new Promise(r => setTimeout(r, 20)); tick();
-        assert.deepStrictEqual(keys(), ['PAUSE', 'TO_GAMES', 'TO_PADS', 'QUIT'], 'Pong runs');
+        assert.deepStrictEqual(keys(), ['PAUSE', 'TO_GAMES', 'TO_PADS', 'QUIT'], 'NES runs');
         ctx.settings.set('gameDisplayMode', 'fullscreen');
         assert.deepStrictEqual(keys(), ['GAME_MENU']);
         assert.strictEqual(grabs[grabs.length - 1], true, 'the running game still accepts iDrive');
@@ -734,7 +741,7 @@ async function testApp() {
         process.listeners('exit').filter(l => before.indexOf(l) < 0).forEach(l => { l(); process.removeListener('exit', l); });
         rmrf(dir);
     }
-    console.log('ok: app: parked gate, start / pause / save, knob release when moving, tabs, delete running game, continue, Pong');
+    console.log('ok: app: console overview, parked gate, start / pause / save, knob release when moving, tabs, delete running game, continue');
 }
 
 (async () => {
