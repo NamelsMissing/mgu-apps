@@ -22,7 +22,7 @@ the standard BMW identification `22 F150` (read-only, no VIN, no serial numbers)
 
 | Address | Control unit | Used for |
 | --- | --- | --- |
-| `0x40` | BDC | steering wheel `D074`, seat heating `E432` / `E430` on cars without seat modules |
+| `0x40` | BDC | steering wheel `D074`, seat heating `E432` / `E430` on cars without seat modules (BDC_G11: `D737` / `D72A`, read only) |
 | `0x6D` / `0x6E` | SMFA / SMBF (seat modules) | detection, seat level and experimental heating control via `D714` |
 | `0x78` | IHKA | detection and read-only seat level `D8DB` (cross-check) |
 
@@ -79,7 +79,8 @@ For the driver, enable **Driver seat heating** and **Experimental SMFA driver he
 For the passenger, enable **Passenger seat heating** and **Experimental SMBF passenger heating**.
 Both experimental switches default to off. Select the desired **Seat heating level** (1–3) and
 duration. Each seat requires a verified BDC_G05 or BDC_G11 profile (BDC_G11 since 0.6.2, G30, issue #28;
-not yet tested on that car) whose BDC seat path answers NRC 0x22 or 0x31, and the matching module
+not yet tested on that car) whose BDC seat path answers NRC 0x22 or 0x31 (BDC_G05: `E432` / `E430`;
+BDC_G11 since 0.6.4: `D737` / `D72A`, or its own seat heating reported as not fitted, `D726` / `D727` = 0), and the matching module
 (`FAS_G11` for the driver or `BFS_G11` for the passenger) with 2-circuit heating coded. If a condition is
 missing, the Comfort tab and the `SKIP` log line name it, for example `SMFA: BDC variant … not verified`.
 

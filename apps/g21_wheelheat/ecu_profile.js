@@ -22,6 +22,9 @@ const { decodeSeatReadback } = require('./logic');
  * - Opt-in seat-module control requires the configuration reported in issue #2
  *   (BDC_G05) or issue #28 (BDC_G11, G30); see seatModuleBlocker().
  *   Detection never grants a write. SafeDiag checks the target live.
+ * - BDC_G11 (0.6.4) has no 0xE432 / 0xE430 / 0xE434 at all (bdc_g11.prg), so
+ *   NRC 31 there proves nothing. Its own seat heating is 0xD737 / 0xD72A
+ *   (level, seconds) with "fitted" flags 0xD726 / 0xD727; see BDC_SEAT.
  *
  * Identification uses the standard BMW DID 0xF150 (three-byte SGBD index),
  * the same request BimmerLink sends. VIN (F190) and serial numbers are
@@ -35,6 +38,27 @@ const ABSENT_GAP_MS = 20000;
 const ABSENT_RUNS = 2;
 const MAX_RAW_BYTES = 255;
 const DID = { wheel: 0xD074, driver: 0xE432, passenger: 0xE430, seatCoded: 0xE434 };
+// BDC variants whose seat heating uses other DIDs (bdc_g11.prg SG_FUNKTIONEN):
+// SITZHEIZUNG_FA_STUFE 0xD737 / SITZHEIZUNG_BF_STUFE 0xD72A (2E: STUFE 0-3,
+// ZEIT s; 22: one level byte) and SITZHEIZUNG_FA/BF_VORHANDEN 0xD726 / 0xD727
+// (0 not fitted, 1 fitted). The app only READS them: they show whether the
+// BDC drives this seat's heating itself. It never writes them.
+const BDC_SEAT = {
+    BDC_G11: { driver: 0xD737, passenger: 0xD72A, fitted: { driver: 0xD726, passenger: 0xD727 } },
+};
+const FITTED_KEY = { driver: 'driverFitted', passenger: 'passengerFitted' };
+/** DID of a BDC read for this BDC variant (default: the BDC_G05 / G21 DIDs). */
+function bdcDid(sgbd, key) {
+    const v = BDC_SEAT[sgbd];
+    if (!v) return DID[key];
+    if (key === 'driverFitted') return v.fitted.driver;
+    if (key === 'passengerFitted') return v.fitted.passenger;
+    return v[key] !== undefined ? v[key] : DID[key];
+}
+/** BDC reads taken during detection for this BDC variant. */
+const bdcReadKeys = sgbd => BDC_SEAT[sgbd] ?
+    ['wheel', 'driver', 'passenger', 'driverFitted', 'passengerFitted'] :
+    ['wheel', 'driver', 'passenger', 'seatCoded'];
 // Seat modules FAS_G11 / BFS_G11 and IHKA_G05 / IHKA_G11 (docs/sgbd-seat-heating.md;
 // RES_0xD8DB_D is identical in both IHKA PRGs).
 const MODULE_DID = { seat: 0xD714, coded: 0xD701 };
@@ -129,8 +153,12 @@ async function detect(probe, meta) {
     ecus.BDC = ecuEntry(CANDIDATES[0], bdc, bdcIndex, answered(bdc) ? 'present' : 'unknown');
     const reads = {};
     if (answered(bdc)) {
-        for (const key of ['wheel', 'driver', 'passenger', 'seatCoded'])
-            reads[key] = compactRead(await probeClassified(probe, 0x40, DID[key]));
+        const sgbd = ecus.BDC.sgbd;
+        for (const key of bdcReadKeys(sgbd)) {
+            const did = bdcDid(sgbd, key);
+            reads[key] = compactRead(await probeClassified(probe, 0x40, did));
+            if (did !== DID[key]) reads[key].did = did;
+        }
     }
     for (const c of CANDIDATES.slice(1)) {
         const side = c.id === 'SMFA' ? 'driver' : c.id === 'SMBF' ? 'passenger' : null;
@@ -192,6 +220,7 @@ function ecuEntry(c, r, index, presence) {
 // Keep stored readbacks small: state, NRC and at most 16 payload bytes.
 function compactRead(r) {
     const out = { state: r.state };
+    if (r.did !== undefined) out.did = r.did;
     if (r.nrc !== undefined) out.nrc = r.nrc;
     if (r.payload) out.payload = r.payload.slice(0, 16);
     return out;
@@ -222,22 +251,40 @@ function route(key, ch, ecus, reads) {
     }
     const mod = ecus[ch.module];
     const tag = ch.module + ' 0x' + hex(mod.addr);
-    const did = 'BDC 0x' + hex(ch.did, 4);
-    if (mod.presence === 'present' && bdcOk)
+    const sgbd = ecus.BDC.sgbd, variant = BDC_SEAT[sgbd];
+    const did = 'BDC 0x' + hex(r && r.did !== undefined ? r.did : bdcDid(sgbd, key), 4);
+    // BDC_G11: "seat heating not fitted" (0xD726/0xD727 = 0) means the BDC does
+    // not heat this seat, even if its level DID answers.
+    const notFitted = !!variant && fittedValue(reads[FITTED_KEY[key]]) === 0;
+    const fittedNote = notFitted ? ', 0x' + hex(variant.fitted[key], 4) + ' = 0 (not fitted)' : '';
+    const bdcClaims = bdcOk && !notFitted;
+    if (mod.presence === 'present' && bdcClaims)
         return { route: 'conflict', allowsAuto: false, module: ch.module, addr: mod.addr,
             reason: did + ' readable AND ' + tag + ' installed; architecture not confirmed' };
     if (mod.presence === 'present')
         return { route: 'seat-module', allowsAuto: false, module: ch.module, addr: mod.addr,
-            reason: tag + ' installed; BDC seat path not used (' + did + ' ' + describe(r) + ')' };
+            reason: tag + ' installed; BDC seat path not used (' + did + ' ' + describe(r) + fittedNote + ')' };
     if (mod.presence === 'unknown')
         return { route: 'unresolved', allowsAuto: false, module: ch.module, addr: mod.addr,
             reason: tag + ' not identified yet (no reply is not proof of absence); ' + did + ' ' + describe(r) };
     // Seat module confirmed absent.
+    if (variant) {
+        // The app has no write path for BDC_G11 seat heating (no car test yet).
+        if (bdcClaims) return { route: 'unavailable', allowsAuto: false,
+            reason: did + ' readable; ' + sgbd + ' seat heating not supported by this app; ' + tag + ' absent' };
+        if (notFitted) return { route: 'unavailable', allowsAuto: false,
+            reason: 'no BDC seat heating' + fittedNote + '; ' + tag + ' absent' };
+    }
     if (bdcOk) return { route: 'bdc', allowsAuto: true, reason: did + ' readable; ' + tag + ' absent' };
     if (r && r.state === 'nrc' && r.nrc === 0x31)
         return { route: 'unavailable', allowsAuto: false, reason: did + ' not supported (NRC 31); ' + tag + ' absent' };
     return { route: 'unresolved', allowsAuto: false,
         reason: did + ' ' + describe(r) + '; ' + tag + ' absent; BDC path not verified' };
+}
+
+/** First byte of a readable BDC_G11 "fitted" flag (0 / 1), else null. */
+function fittedValue(r) {
+    return r && r.state === 'ok' && Array.isArray(r.payload) && r.payload.length >= 1 ? r.payload[0] : null;
 }
 
 function describe(r) {
@@ -391,6 +438,10 @@ function load(raw) {
         needsDetection = true;
     }
     if (needsDetection) return Object.assign({}, p, { ecus, routes, complete: false });
+    // 0.6.2/0.6.3 read 0xE432/0xE430 on BDC_G11, where they do not exist.
+    const variant = BDC_SEAT[p.ecus.BDC.sgbd];
+    if (variant && p.complete && !['driver', 'passenger'].every(k => p.reads && p.reads[k] && p.reads[k].did === variant[k]))
+        return Object.assign({}, p, { complete: false });
     return p;
 }
 
@@ -475,12 +526,29 @@ function seatModuleBlocker(profile, cfg, side) {
         return module.id + ' ' + (ecu.sgbd || ecu.index || 'unknown') + ' not supported';
     if (ecu.seatHeatingCoded !== '2-circuit')
         return module.id + ' heating ' + (ecu.seatHeatingCoded || 'coding unknown') + ', needs 2-circuit';
+    const bdcPath = bdcSeatBlocker(profile, side);
+    if (bdcPath) return bdcPath;
     const r = profile.routes && profile.routes[side];
     if (!r || r.route !== 'seat-module') return 'route ' + (r ? r.route : 'unknown');
-    const read = profile.reads && profile.reads[side];
-    if (!read || read.state !== 'nrc' || !BDC_NOT_SEAT_PATH.has(read.nrc))
-        return 'BDC ' + hex(DID[side], 4) + ' ' + describe(read) + ', needs NRC 22/31';
     return null;
+}
+
+/** Reason why the BDC may be this seat's heating path, or null if it is not:
+ * NRC 22/31 on the variant's seat DID, or (BDC_G11) seat heating not fitted. */
+function bdcSeatBlocker(profile, side) {
+    const sgbd = profile.ecus.BDC.sgbd, did = bdcDid(sgbd, side), variant = BDC_SEAT[sgbd];
+    const read = profile.reads && profile.reads[side];
+    const name = 'BDC ' + hex(did, 4);
+    if (read && (read.did !== undefined ? read.did : DID[side]) !== did) return name + ' not read yet';
+    if (read && read.state === 'nrc' && BDC_NOT_SEAT_PATH.has(read.nrc)) return null;
+    if (variant) {
+        const fitted = profile.reads[FITTED_KEY[side]], value = fittedValue(fitted);
+        if (value === 0) return null;
+        if (read && read.state === 'ok')
+            return name + ' readable, ' + hex(variant.fitted[side], 4) + ' ' +
+                (value !== null ? '= ' + value : describe(fitted)) + ', needs ' + hex(variant.fitted[side], 4) + ' = 0';
+    }
+    return name + ' ' + describe(read) + ', needs NRC 22/31';
 }
 
 /** Eligibility for this seat's control-unit layout and opt-in setting. */
@@ -506,8 +574,10 @@ function applyRoutes(cfg, profile) {
     return skipped;
 }
 
-/** Should BDC 0xE432/0xE430 be read in the normal diagnostics refresh? */
+/** Should BDC 0xE432/0xE430 be read in the normal diagnostics refresh?
+ * Never on BDC_G11: it does not have them. */
 function readsBdcSeat(profile, key) {
+    if (profile && profile.ecus && profile.ecus.BDC && BDC_SEAT[profile.ecus.BDC.sgbd]) return false;
     const r = profile && profile.routes[key];
     return !r || !['seat-module', 'unavailable'].includes(r.route);
 }
@@ -541,7 +611,7 @@ function summary(profile) {
         (profile.complete ? '' : ' (incomplete)');
 }
 
-module.exports = { SCHEMA, PROFILE_KEY, ID_DID, DID, MODULE_DID, D714_LENGTH, SEAT_MODULES, isModuleHeatLevel,
+module.exports = { SCHEMA, PROFILE_KEY, ID_DID, DID, BDC_SEAT, bdcDid, MODULE_DID, D714_LENGTH, SEAT_MODULES, isModuleHeatLevel,
     IHKA_DID, SGBD, CANDIDATES, CHANNELS, DEVICE_KEY,
     ABSENT_GAP_MS, ABSENT_RUNS, sgbdName, codedSeatHeating, decodeModuleSeat, decodeIhkaSeats,
     readSeatSources, compareSources, measurementLine, classify, detect, build, load, serialize,

@@ -341,16 +341,20 @@ test('one-shot parking test can be armed at runtime and applies to one ignition 
 });
 
 // --- issue #28: G30 (2019) with BDC_G11 and FAS_G11/BFS_G11 comfort seats ----
+// bdc_g11.prg has no E432/E430/E434; its own seat heating is D737/D72A
+// (level) with D726/D727 "fitted". What a real BDC_G11 with seat modules
+// answers there is not known yet: the tests cover each possible answer.
 const G30 = Object.assign({}, G05, {
     '40:f150': pos(0xF150, 0x0F, 0x20, 0x50),   // BDC_G11
     '78:f150': pos(0xF150, 0x0F, 0x21, 0xB0),   // IHKA_G11
     '40:e432': nrc(0x31), '40:e430': nrc(0x31), '40:e434': nrc(0x31),
+    '40:d737': nrc(0x31), '40:d72a': nrc(0x31),
 });
 const seatCfg = { smfaDriverAuto: true, smbfPassengerAuto: true, seatLevel: 3 };
 
-test('issue #28: BDC_G11 with seat modules allows opt-in seat-module heating (NRC 31 or 22)', async () => {
+test('issue #28: BDC_G11 with seat modules allows opt-in seat-module heating (D737/D72A NRC 31 or 22)', async () => {
     for (const code of [0x31, 0x22]) {
-        const p = await E.detect(car(Object.assign({}, G30, { '40:e432': nrc(code), '40:e430': nrc(code) })).probe, { now: 1000 });
+        const p = await E.detect(car(Object.assign({}, G30, { '40:d737': nrc(code), '40:d72a': nrc(code) })).probe, { now: 1000 });
         assert.equal(p.ecus.BDC.sgbd, 'BDC_G11');
         assert.deepEqual(routesOf(p), ['bdc', 'seat-module', 'seat-module']);
         for (const side of ['driver', 'passenger']) {
@@ -358,6 +362,61 @@ test('issue #28: BDC_G11 with seat modules allows opt-in seat-module heating (NR
             assert.equal(E.allowsSeatModule(p, seatCfg, side), true);
         }
     }
+});
+
+test('issue #28: BDC_G11 is checked on its own seat DIDs, never on E432/E430/E434', async () => {
+    const c = car(G30);
+    const p = await E.detect(c.probe, { now: 1000 });
+    const bdcReads = c.calls.filter(([addr]) => addr === 0x40).map(([, did]) => did);
+    assert.deepEqual(bdcReads, [0xF150, 0xD074, 0xD737, 0xD72A, 0xD726, 0xD727]);
+    assert.equal(p.reads.driver.did, 0xD737);
+    assert.equal(p.reads.passenger.did, 0xD72A);
+    assert.match(p.routes.driver.reason, /BDC 0xD737 NRC 31/);
+    assert.equal(E.readsBdcSeat(p, 'driver'), false, 'no E432 refresh reads on BDC_G11');
+    // Other BDC variants keep E432/E430/E434.
+    const g05 = car(G05);
+    await E.detect(g05.probe, { now: 1000 });
+    assert.deepEqual(g05.calls.filter(([addr]) => addr === 0x40).map(([, did]) => did), [0xF150, 0xD074, 0xE432, 0xE430, 0xE434]);
+});
+
+test('issue #28: a readable BDC_G11 D737 counts only with D726 "not fitted"', async () => {
+    const readable = { '40:d737': pos(0xD737, 0), '40:d72a': pos(0xD72A, 0) };
+    const p = await E.detect(car(Object.assign({}, G30, readable,
+        { '40:d726': pos(0xD726, 0), '40:d727': pos(0xD727, 0) })).probe, { now: 1000 });
+    assert.deepEqual(routesOf(p), ['bdc', 'seat-module', 'seat-module']);
+    assert.match(p.routes.driver.reason, /BDC 0xD737 readable, 0xD726 = 0 \(not fitted\)/);
+    assert.equal(E.seatModuleBlocker(p, seatCfg, 'driver'), null);
+    assert.equal(E.seatModuleBlocker(p, seatCfg, 'passenger'), null);
+    const fitted = await E.detect(car(Object.assign({}, G30, readable,
+        { '40:d726': pos(0xD726, 1), '40:d727': pos(0xD727, 1) })).probe, { now: 1000 });
+    assert.deepEqual(routesOf(fitted), ['bdc', 'conflict', 'conflict']);
+    assert.equal(E.seatModuleBlocker(fitted, seatCfg, 'driver'), 'BDC D737 readable, D726 = 1, needs D726 = 0');
+    assert.equal(E.seatModuleBlocker(fitted, seatCfg, 'passenger'), 'BDC D72A readable, D727 = 1, needs D727 = 0');
+});
+
+test('issue #28: G30 without seat modules never gets a BDC seat route (no write path for D737)', async () => {
+    const noModules = Object.assign({}, G30, { '6d:f150': undefined, '6e:f150': undefined,
+        '40:d737': pos(0xD737, 0), '40:d72a': pos(0xD72A, 0), '40:d726': pos(0xD726, 1), '40:d727': pos(0xD727, 0) });
+    const first = await E.detect(car(noModules).probe, { now: 1000 });
+    const p = await E.detect(car(noModules).probe, { now: 1000 + E.ABSENT_GAP_MS, previous: first });
+    assert.equal(p.ecus.SMFA.presence, 'absent');
+    assert.deepEqual(routesOf(p), ['bdc', 'unavailable', 'unavailable']);
+    assert.match(p.routes.driver.reason, /BDC 0xD737 readable; BDC_G11 seat heating not supported by this app/);
+    assert.match(p.routes.passenger.reason, /no BDC seat heating, 0xD727 = 0/);
+    assert.equal(E.allows(p, 'driver'), false);
+    assert.equal(E.allows(p, 'passenger'), false);
+});
+
+test('issue #28: a stored 0.6.3 BDC_G11 profile (E432 reads) is detected again', async () => {
+    const p = await E.detect(car(G30).probe, { now: 1000 });
+    const old = JSON.parse(E.serialize(p));
+    old.reads.driver = { state: 'nrc', nrc: 0x31 };
+    old.reads.passenger = { state: 'nrc', nrc: 0x31 };
+    const loaded = E.load(JSON.stringify(old));
+    assert.equal(loaded.complete, false);
+    assert.equal(E.reuseDecision(loaded, '0F2050').merge, true);
+    assert.equal(E.seatModuleBlocker(loaded, seatCfg, 'driver'), 'BDC D737 not read yet');
+    assert.equal(E.load(E.serialize(p)).complete, true, 'a 0.6.4 profile is reused');
 });
 
 test('issue #28: every blocked seat-module condition is named', async () => {
@@ -369,8 +428,10 @@ test('issue #28: every blocked seat-module condition is named', async () => {
     assert.equal(await blocker({ '40:f150': pos(0xF150, 0x0F, 0x19, 0xC0) }, {}), 'BDC variant BDC not verified');
     assert.equal(await blocker({ '6d:d701': D701(1) }, {}), 'SMFA heating 1-circuit, needs 2-circuit');
     assert.equal(await blocker({ '6e:f150': pos(0xF150, 0x0F, 0x2C, 0xB0) }, {}, 'passenger'), 'SMBF BFS_I20 not supported');
-    assert.equal(await blocker({ '40:e432': undefined }, {}), 'BDC E432 no reply, needs NRC 22/31');
-    assert.equal(await blocker({ '40:e432': pos(0xE432, 0, 0, 20, 20, 0, 0, 0, 0, 0) }, {}), 'route conflict');
+    assert.equal(await blocker({ '40:d737': undefined }, {}), 'BDC D737 no reply, needs NRC 22/31');
+    assert.equal(await blocker({ '40:d737': pos(0xD737, 0) }, {}), 'BDC D737 readable, D726 no reply, needs D726 = 0');
+    assert.equal(await blocker({ '40:d737': pos(0xD737, 0), '40:d726': nrc(0x31) }, {}),
+        'BDC D737 readable, D726 NRC 31, needs D726 = 0');
     assert.equal(E.seatModuleBlocker(null, seatCfg, 'driver'), 'control units not detected');
     // The SKIP line carries the reason when the experimental switch is on.
     const p = await E.detect(car(Object.assign({}, G30, { '40:f150': pos(0xF150, 0x0F, 0x19, 0xC0) })).probe, { now: 1000 });

@@ -1,4 +1,4 @@
-# Sitzheizung: DIDs aus den SGBDs (FAS_G11, BFS_G11, IHKA_G05, IHKA_G11)
+# Sitzheizung: DIDs aus den SGBDs (FAS_G11, BFS_G11, IHKA_G05, IHKA_G11, BDC_G11)
 
 Stand 18.11.2026. Quellen: `Ecu.zip` des Nutzers (EDIABAS-PRGs vom 02.12.2022), nur die Tabellen
 gelesen mit `tools/sgbd_tables.py`. Grot110s anschließende Fahrzeugtests stehen im Abschnitt unten.
@@ -10,6 +10,7 @@ Die BimmerLink- und BimmerCode-Daten selbst liegen nicht im Repo.
 | `bfs_g11.prg` | `24214d438308628d4a278d171c55015c` | `0x6E` SMBF (Beifahrersitz) | `0F21F0` |
 | `ihka_g05.prg` | `818700ebf0fc970b6c5f1478dfc41b88` | `0x78` IHKA4 | `0F2830` (G09: `0F2838` → `IHKA_G09`) |
 | `ihka_g11.prg` | `69c5d6852553ce59f4c222aacb33f146` | `0x78` IHKA (G30/G11, Issue #28) | `0F21B0` |
+| `bdc_g11.prg` | `ac4d617f156b9c79c45d9830d028ba7e` | `0x40` BDC (G30/G11, Issue #28) | `0F2050` |
 
 Index-Zuordnung aus `apps/light_show/sgbd-index.js`. Für dieselben Adressen gibt es auch
 `FAS_I20`/`BFS_I20` (`0F2CB0`) und `FAS_01`/`FAS_12`; deren PRGs sind hier nicht ausgewertet.
@@ -173,6 +174,35 @@ Teilwerte werden als „partial“ gekennzeichnet; eine ungültige Stufe wird ni
   [Grots Testbericht](https://github.com/NamelsMissing/mgu-apps/issues/2#issuecomment-7012570156) und
   [seinem Timeout-Test](https://github.com/NamelsMissing/mgu-apps/issues/2#issuecomment-7022542927).
 - BDC `E432`/`E430` bleibt der Weg für Autos ohne Sitzmodul (G21).
+
+## BDC_G11 (G30/G11, Issue #28)
+
+Aus `bdc_g11.prg` (Tabelle `SG_FUNKTIONEN` und die zugehörigen `ARG_`/`RES_`-Tabellen), Stand 20.12.2026:
+
+- `E432`, `E430` und `E434` gibt es im BDC_G11 **nicht**. Ein BDC_G11 antwortet darauf mit NRC 0x31,
+  egal ob Sitzmodule verbaut sind. Diese Antwort sagt also nichts über den Sitzheizungsweg aus.
+- Eigene Sitzheizung des BDC (für Sitze ohne Sitzmodul):
+
+| DID | Name | Services | Inhalt |
+| --- | --- | --- | --- |
+| `D737` | `SITZHEIZUNG_FA_STUFE` | `22;2E` | Schreiben `STUFE` (0…3) + `ZEIT` (s, 1 Byte); Lesen 1 Byte Stufe (`0xFF` ungültig) |
+| `D72A` | `SITZHEIZUNG_BF_STUFE` | `22;2E` | wie `D737`, Beifahrer |
+| `D726` / `D727` | `SITZHEIZUNG_FA/BF_VORHANDEN` | `22` | 0 nicht vorhanden, 1 vorhanden |
+| `D771` / `D730` | `SITZHEIZUNG_FA/BF` | `22` | Ein, Verbrauchsreduzierung, Notbetrieb, Aus wegen Time-out (je 1 Byte 0/1) |
+| `D732` / `D72F` | `SITZHEIZUNG_FA/BF_TEMP` | `22;2E` | Lesen Temperatur Kissen/Lehne (int8 °C, 87 ungültig); Schreiben `ELEMENT`, `TEMP` 1…85 °C, `ZEIT` |
+
+  Fond: `D7EB`/`D7AA` (Stufe), `D728`/`D729` (vorhanden). `D737`/`D72A` entsprechen in den Argumenten
+  `E432`/`E430` (Stufe und Sekunden), die Leseantwort ist aber nur 1 Byte.
+- Lenkradheizung `D074`: gleiche Argumente und Antwort wie beim BDC_G05 (`ZEIT` 0…255 s; Antwort Ein,
+  LED, Strom/10 A, Aktuatorstatus, codiert).
+- Weitere Heizungen im BDC_G11: Heckscheibe `D970`, Außenspiegel `D32D`, Waschdüsen `D350`,
+  Armauflagen `D83A`…`D83D`. Die App nutzt sie nicht; die Scheibenheizung läuft über die IHKA-Taste.
+
+Folgerung in Heating Comfort 0.6.4: Auf einem BDC_G11 liest die Erkennung `D737`/`D72A` und `D726`/`D727`
+(nur lesen). Die Sitzmodul-Heizung ist nur erlaubt, wenn `D737`/`D72A` NRC 0x22/0x31 liefern oder der BDC
+seine eigene Sitzheizung als nicht vorhanden meldet (`D726`/`D727` = 0). Welche Antwort ein G30 mit
+Sitzmodulen wirklich gibt, ist noch nicht belegt; die App nennt den Grund, wenn sie blockiert.
+`D737`/`D72A` werden nie geschrieben, ein G30 ohne Sitzmodul bekommt daher keine automatische Sitzheizung.
 - **Alternative ohne App-Schreibbefehle:** die fahrzeugeigene Automatik per Codierung (siehe oben).
   Für G05-Nutzer mit Sitzmodulen ist das vermutlich der sicherste Weg zur automatischen
   Sitzheizung. Die App könnte die Codier-DIDs `22 3450` (BDC) später nur lesen und anzeigen, ob die

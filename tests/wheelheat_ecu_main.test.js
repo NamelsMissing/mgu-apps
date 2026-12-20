@@ -936,8 +936,10 @@ test('G21: window heating stays off when its setting is off', async t => {
 });
 
 // --- issue #28: G30 (2019), BDC_G11 with FAS_G11/BFS_G11 comfort seats --------
+// BDC_G11 has no E432/E430/E434 (bdc_g11.prg); D737/D72A are its own seat-heating DIDs.
 const G30_IDS = { '40:f150': pos(0xF150, 0x0F, 0x20, 0x50), '78:f150': pos(0xF150, 0x0F, 0x21, 0xB0),
-    '40:e432': nrc(0x31), '40:e430': nrc(0x31), '40:e434': nrc(0x31) };
+    '40:e432': nrc(0x31), '40:e430': nrc(0x31), '40:e434': nrc(0x31),
+    '40:d737': nrc(0x31), '40:d72a': nrc(0x31) };
 
 test('issue #28: G30 with BDC_G11 heats both seats through SMFA/SMBF D714', async t => {
     withTimers(t);
@@ -951,11 +953,25 @@ test('issue #28: G30 with BDC_G11 heats both seats through SMFA/SMBF D714', asyn
     assert.deepEqual(seatWrites(app, 0x6E).map(w => w.data[2]), [3]);
     assert(wrote(app, 0xD074).length >= 1, 'wheel still via BDC');
     assert.equal(wrote(app, 0xE432).length + wrote(app, 0xE430).length, 0, 'no BDC seat write');
+    assert.equal(wrote(app, 0xD737).length + wrote(app, 0xD72A).length, 0, 'D737/D72A are only read');
     const screen = app.screen().join('\n');
     assert.match(screen, /Driver seat: SMFA ACK/);
     assert.match(screen, /Passenger seat: SMBF ACK/);
     await app.tick(150000);
     assert.deepEqual(seatWrites(app, 0x6D).map(w => w.data[2]), [3, 3, 0], 'renewed once, OFF after 2 min');
+    const e43x = app.requests.filter(r => r.addr === 0x40 && (r.did === 0xE432 || r.did === 0xE430 || r.did === 0xE434));
+    assert.equal(e43x.length, 0, 'BDC_G11 has no E432/E430/E434: never read');
+});
+
+test('issue #28: BDC_G11 reporting its own seat heating fitted (D726 = 1) blocks SMFA with the reason', async t => {
+    withTimers(t);
+    const car = Object.assign(renewableSeats(), G30_IDS, { '40:d737': pos(0xD737, 0), '40:d726': pos(0xD726, 1) });
+    const app = boot(t, car, Object.assign({}, smfaSettings, { wheelAuto: false, seatPassenger: false }));
+    await app.drive(93);
+    await app.tick(25000);
+    assert.equal(app.writes().length, 0);
+    assert(app.kinds('SKIP').some(e => /experimental SMFA control blocked: BDC D737 readable, D726 = 1, needs D726 = 0/.test(e.message)));
+    assert.match(app.screen().join('\n'), /Skipped: SMFA: BDC D737 readable, D726 = 1/);
 });
 
 test('issue #28: an unverified BDC variant names the reason on screen and in the log', async t => {

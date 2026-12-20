@@ -1,5 +1,9 @@
 # Heating Comfort changelog
 
+## 0.6.4
+
+- BDC_G11 (G30/G11): `bdc_g11.prg` has **no** `E432`/`E430`/`E434`. Its own seat heating (for seats without a seat module) is `D737` driver / `D72A` passenger (level 0-3 plus seconds, like `E432`), with `D726`/`D727` "seat heating fitted" (0/1). The NRC 0x31 that 0.6.2 accepted on `E432`/`E430` therefore proved nothing on a BDC_G11. Detection now reads `D737`/`D72A` and `D726`/`D727` there (read only, never written), and experimental seat-module heating runs only if the BDC answers NRC 0x22/0x31 on `D737`/`D72A` or reports its own seat heating as not fitted (`D726`/`D727` = 0). If `D737` is readable and `D726` is not 0, the seat stays skipped with the reason, e.g. `SMFA: BDC D737 readable, D726 = 1, needs D726 = 0`. Stored BDC_G11 profiles from 0.6.2/0.6.3 are detected again once. `E432`/`E430`/`E434` are no longer read on a BDC_G11. A G30 without seat modules stays without automatic seat heating (no write path for `D737`/`D72A`). Steering wheel `D074` has the same layout as on BDC_G05. Not yet tested on a G30.
+
 ## 0.6.3
 
 - IHKA_G11 (G30/G11, index `0F21B0`): `ihka_g11.prg` has the same `D8DB` layout, window-heating values and climate-panel key table as IHKA_G05, and the same key-state positions in the `31 01 A126` reply (only the six trailing reserve bytes are missing). The Diagnostics tab now decodes the IHKA_G11 front seat levels (bytes 19/20) instead of showing *layout unknown*, and rear window / windscreen heating also runs on an IHKA_G11. IHKA_G09 and unknown variants stay skipped. Not yet tested on a G30.
