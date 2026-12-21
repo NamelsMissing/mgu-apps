@@ -10,9 +10,11 @@
 // Parked only, like the player itself: main.js shows the mirror only while
 // playback is allowed, and drops every layer the moment it is not, so the
 // stock cluster and HUD content come straight back.
+// fps: the most an output takes (0.5.0: the cluster follows the video up to 30 fps, it had 15 fixed and lost
+// frames to timing jitter; the HUD up to 15).
 const OUTPUTS = {
-    cluster: {target:'map', label:'Cluster', fps:15, z:900},
-    hud: {target:'hud', label:'HUD', fps:10, z:900},
+    cluster: {target:'map', label:'Cluster', fps:30, z:900},
+    hud: {target:'hud', label:'HUD', fps:15, z:900},
 };
 // Handover with the other apps on the same target (a map app such as Waze on Cluster, Cluster Lyrics):
 // cluster-render stacks every client's layers by class and z. Cluster Lyrics draws an exclusive 'overlay',
@@ -74,7 +76,7 @@ class ScreenMirror {
         this.layers = {};              // output -> {ref, vw, vh, sentAt, state, reason}
         this.byRef = {};               // ref -> output
         this.targetState = {};         // output -> {state, holder, reason}
-        this.atlas = null; this.last = null; this.seq = 0;
+        this.atlas = null; this.last = null; this.seq = 0;   // last: {w, h, fps, at} of the frame packed in atlas
         this.idleSince = 0; this.problem = '';
     }
     event(level, code, detail) { try { this.onEvent(level, code, detail || ''); } catch (_) {} }
@@ -94,7 +96,7 @@ class ScreenMirror {
         if (on === this.active) return;
         this.active = on;
         if (on) { this._connect(); this.idleSince = 0; }
-        else { this.dropAll(reason || 'playback stopped'); this.last = null; }
+        else { this.dropAll(reason || 'playback stopped'); this.last = null; this.atlas = null; }
     }
     _connect() {
         if (this.cr) return;
@@ -106,7 +108,7 @@ class ScreenMirror {
             this.ready = true;
             this.targets = parseTargets(cr.targets);
             this.event('INFO', 'mirror.connected', 'backend=' + cr.backend + ' targets=' + cr.targets);
-            if (this.last) this._send(this.last.frame, this.last.w, this.last.h, true);
+            if (this.last) this._send(this.last.w, this.last.h, this.last.fps, true);
         });
         cr.on('disconnected', () => {
             this.ready = false;
@@ -134,8 +136,10 @@ class ScreenMirror {
         });
         cr.connect();
     }
-    _make(name, w, h) {
-        const out = OUTPUTS[name], size = this.targets[out.target];
+    /** The rate an output gets for a video of fps: its own, up to the output's most. */
+    rate(name, fps) { return Math.min(OUTPUTS[name].fps, fps > 0 ? fps : 15); }
+    _make(name, w, h, fps) {
+        const out = OUTPUTS[name], size = this.targets[out.target], rate = this.rate(name, fps);
         if (!size) {
             if (!this.layers[name]) {
                 this.layers[name] = {ref:0, refused:true, state:'error', reason:'no ' + out.target + ' target on this car'};
@@ -145,11 +149,12 @@ class ScreenMirror {
         }
         const r = fit(size.w, size.h);
         const ref = this.cr.video(Object.assign({target:out.target, z:out.z, x:r.x, y:r.y, w:r.w, h:r.h,
-            vw:w, vh:h, fps:out.fps}, LAYER));
+            vw:w, vh:h, fps:Math.round(rate)}, LAYER));
         if (!ref) { this.layers[name] = {ref:0, refused:true, state:'error', reason:'refused by the client'}; return null; }
         this.byRef[ref] = name;
-        this.layers[name] = {ref, vw:w, vh:h, sentAt:0, due:0, state:'waiting', reason:'', rect:r};
-        this.event('INFO', 'mirror.layer_made', name + ' ' + out.target + ' ' + r.w + 'x' + r.h + '+' + r.x + '+' + r.y + ' from ' + w + 'x' + h);
+        this.layers[name] = {ref, vw:w, vh:h, rate, sentAt:0, due:0, state:'waiting', reason:'', rect:r};
+        this.event('INFO', 'mirror.layer_made', name + ' ' + out.target + ' ' + r.w + 'x' + r.h + '+' + r.x + '+' + r.y + ' from ' + w + 'x' + h +
+            ' at ' + Math.round(rate * 100) / 100 + ' fps');
         return this.layers[name];
     }
     _drop(name, reason) {
@@ -164,27 +169,33 @@ class ScreenMirror {
         Object.keys(this.layers).forEach(name => this._drop(name, reason));
         this.idleSince = this.now();
     }
-    /** Every frame the player shows (I420, w x h). */
-    frame(i420, w, h) {
+    /**
+     * Every frame the player shows (I420, w x h, at fps). It is packed at once: the player reuses the buffer
+     * for a later frame (a paused picture is sent again from the packed copy).
+     */
+    frame(i420, w, h, fps) {
         if (!this.active) return;
-        this.last = {frame:i420, w, h, at:this.now()};
-        this._send(i420, w, h, false);
+        if (w % 4 || h % 2) return;
+        this.atlas = toAtlas(i420, w, h, this.atlas);
+        this.last = {w, h, fps:fps || 15, at:this.now()};
+        this._send(w, h, fps || 15, false);
     }
-    _send(i420, w, h, force) {
-        if (!this.cr || !this.ready || w % 4 || h % 2) return;
+    /** The packed frame (atlas) to every wanted output: made when missing, at the output's rate. */
+    _send(w, h, fps, force) {
+        if (!this.cr || !this.ready || !this.atlas) return;
         const now = this.now();
-        let packed = false;
         this.wanted().forEach(name => {
             let l = this.layers[name];
             if (l && l.refused) return;
             if (l && (l.vw !== w || l.vh !== h)) { this._drop(name, 'frame size changed'); l = null; }
-            if (!l) l = this._make(name, w, h);
+            else if (l && Math.abs(l.rate - this.rate(name, fps)) > 0.5) { this._drop(name, 'frame rate changed'); l = null; }
+            if (!l) l = this._make(name, w, h, fps);
             if (!l) return;
-            // Per output frame rate (the HUD takes fewer): a running schedule, so 15 frames in
-            // become 10 out evenly instead of every other one.
-            const every = 1000 / OUTPUTS[name].fps;
-            if (!force && l.due && now < l.due - 2) return;
-            if (!packed) { this.atlas = toAtlas(i420, w, h, this.atlas); packed = true; }
+            // An output that takes the video's rate gets every frame. One that takes fewer (the HUD at 15 of
+            // 25) runs a schedule, so the frames it gets are spread evenly; half a frame of slack, so the
+            // player's timing jitter does not cost it frames.
+            const every = 1000 / l.rate, all = l.rate >= fps - 0.5;
+            if (!force && !all && l.due && now < l.due - every / 2) return;
             if (this.cr.frame(l.ref, this.atlas, ++this.seq)) {
                 l.sentAt = now;
                 l.due = l.due && now - l.due < every ? l.due + every : now + every;
@@ -194,9 +205,9 @@ class ScreenMirror {
     /** Call every UI frame: keeps a paused picture from stalling, closes an unused connection. */
     tick() {
         const now = this.now();
-        if (this.active && this.last && now - this.last.at > KEEPALIVE_MS && this.ready) {
+        if (this.active && this.last && this.atlas && now - this.last.at > KEEPALIVE_MS && this.ready) {
             this.last.at = now;
-            this._send(this.last.frame, this.last.w, this.last.h, true);
+            this._send(this.last.w, this.last.h, this.last.fps, true);
         }
         if (!this.active && this.cr && !Object.keys(this.layers).length && this.idleSince && now - this.idleSince > CLOSE_AFTER_MS) {
             try { this.cr.close(); } catch (_) {}

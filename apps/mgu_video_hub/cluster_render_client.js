@@ -261,7 +261,8 @@ class ClusterRender extends EventEmitter {
             if (this.blocked) break;
             const m = this.pendingFrames.get(ref);
             this.pendingFrames.delete(ref);
-            if (!this.sock.write(m)) this.blocked = true;
+            // once the socket has taken it, the buffer carries a later frame (frame())
+            if (!this.sock.write(m, () => this._reuse(ref, m))) this.blocked = true;
         }
     }
 
@@ -479,13 +480,31 @@ class ClusterRender extends EventEmitter {
         return l.image ? l.image.length : 0;
     }
 
-    /* A video frame: the whole 4:2:0 atlas. False while not connected. */
+    /* A video frame: the whole 4:2:0 atlas. False while not connected. The message is written into one of
+     * the layer's reused buffers (a frame every 33-66 ms of up to 0.8 MB: new buffers each time kept Node's
+     * collector busy); a frame still waiting for the socket is replaced by the newer one. */
     frame(ref, atlas, id) {
         const l = this.layers.get(ref);
         if (!this.ready || !l || l.kind !== 'video' || atlas.length !== this.frameBytes(ref)) return false;
-        this.pendingFrames.set(ref, frameMessage(ref, id || 0, [], atlas));
+        const size = 5 + 14 + atlas.length, free = l.free || (l.free = []);
+        const old = this.pendingFrames.get(ref);
+        if (old) this._reuse(ref, old);
+        let m = free.pop();
+        if (!m || m.length !== size) m = Buffer.allocUnsafe(size);
+        m.writeUInt32LE(size - 4, 0);
+        m[4] = FRAME_T;
+        m.writeUInt32LE(ref >>> 0, 5);
+        m.writeUInt32LE((id || 0) % 0x100000000, 9);
+        m.writeUInt32LE(Math.floor((id || 0) / 0x100000000), 13);
+        m.writeUInt16LE(0, 17);
+        atlas.copy(m, 19);
+        this.pendingFrames.set(ref, m);
         this._pump();
         return true;
+    }
+    _reuse(ref, m) {
+        const l = this.layers.get(ref);
+        if (l && l.free && l.free.length < 3) l.free.push(m);
     }
 
     /* An image or asset update: rects ([{x, y, w, h}]) with their rows

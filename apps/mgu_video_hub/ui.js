@@ -294,9 +294,81 @@ function makeUi(G, colors) {
         }, a.toggle, 'PLAY_PAUSE', {primary:true, off:p.busy || !m.allowed && !p.soundOnly});
         roundButton(cv, t, mid + 132, cy, 38, seekText('+15'), () => a.seek(15), 'SEEK_FORWARD', {off:idle || p.busy || p.nearEnd});
         if (p.ended && !p.playing) cv.text('PLAY AGAIN', mid, cy + 72, 14, t.dim, {align:'center', font:'bold', spacing:2});
+        // brightness: - / + (manual level), the value in between switches Original / Auto / Manual
+        brightnessControl(cv, t, p, a, ix + iw, TOP + 137, 36, null);
         cv.fillRect(ix, TOP + v.h - 72, iw, 1, withAlpha('#ffffff', 0.07));
         button(cv, t, ix, TOP + v.h - 58, 150, 42, 'Stop', a.stop, 'STOP', {color:t.crit});
+        button(cv, t, ix + 170, TOP + v.h - 58, 220, 42, 'Full screen', a.full, 'FULL_SCREEN');
         button(cv, t, ix + iw - 220, TOP + v.h - 58, 220, 42, 'Back to list', a.back, 'TO_LIST');
+    }
+    /**
+     * [-] VALUE [+], right-aligned at x (its right edge), top y, h high. after: runs after each press (full
+     * screen: keeps the controls up).
+     */
+    function brightnessControl(cv, t, p, a, x, y, h, after) {
+        const then = fn => () => { if (after) after(); fn(); };
+        const bw = h + 10, vw = 128, gap = 8;
+        const plusX = x - bw, valueX = plusX - gap - vw, minusX = valueX - gap - bw;
+        const manual = p.brightnessMode === 'manual', S = t.sel || t.accent;
+        cv.text('BRIGHTNESS', minusX - 12, y + h / 2 + 5, 13, t.dim, {align:'right', font:'bold', spacing:1.5});
+        button(cv, t, minusX, y, bw, h, '-', then(a.darker), 'BRIGHT_DOWN');
+        button(cv, t, valueX, y, vw, h, p.brightness || 'Original', then(a.brightnessMode), 'BRIGHT_MODE',
+            manual || p.brightnessMode === 'auto' ? {color:S} : {});
+        button(cv, t, plusX, y, bw, h, '+', then(a.brighter), 'BRIGHT_UP');
+    }
+
+    /* ---------------- Full screen: the video alone ---------------- */
+    /**
+     * The picture on the whole screen (ctx.bare where the kit runs the screen: no header, bar or HMI column;
+     * the page then reaches cv.extra px further down). A tap or a press brings the controls for a few seconds.
+     */
+    function drawFull(cv, t, m, a) {
+        const p = m.player, S = t.sel || t.accent;
+        const AW = W, AH = H + (cv.own ? cv.extra || 0 : 0);
+        cv.clear('#000000');
+        let vw = AW, vh = Math.round(AW * 9 / 16);
+        if (vh > AH) { vh = AH; vw = Math.round(AH * 16 / 9); }
+        const vx = Math.round((AW - vw) / 2), vy = Math.round((AH - vh) / 2);
+        if (p.picture) a.video(cv, vx, vy, vw, vh, 0);
+        else {
+            const cx = AW / 2, cy = AH / 2 - 20;
+            if (p.busy) { cv.arc(cx, cy, 36, 42, 0, 360, withAlpha('#ffffff', 0.1)); cv.arc(cx, cy, 36, 42, 0, 100, S); }
+            cv.text(ascii(p.soundOnly ? (p.paused ? 'Sound paused' : 'Sound only') : p.status || 'Idle').toUpperCase(), cx, cy + 86, 24,
+                p.error ? t.warn : t.dim, {align:'center', font:'bold', spacing:1.5});
+            const msg = m.notice ? m.notice.text : p.error || p.warning;
+            if (msg) label(cv, msg, cx, cy + 122, 19, t.dim, AW - 200, {align:'center'});
+        }
+        if (!p.controls) {
+            cv.target(0, 0, AW, AH, a.controls, 'SHOW_CONTROLS', 0);
+            return;
+        }
+        const keep = fn => () => { a.controls(); fn(); };
+        // top: title and frame rate
+        cv.gradientRect(0, 0, AW, 120, [[0, withAlpha('#000000', 0.8)], [1, withAlpha('#000000', 0)]]);
+        label(cv, p.title || '', 40, 52, 28, '#ffffff', AW - 300, {font:'bold'});
+        if (p.fps) cv.text(p.fps + ' FPS', AW - 40, 50, 16, withAlpha('#ffffff', 0.6), {align:'right', font:'bold', spacing:1.5});
+        // bottom: progress, transport, brightness, back to the window
+        const by = AH - 190;
+        cv.gradientRect(0, by - 30, AW, AH - by + 30, [[0, withAlpha('#000000', 0)], [0.35, withAlpha('#000000', 0.7)], [1, withAlpha('#000000', 0.9)]]);
+        const px = 40, pw = AW - 80, py = by + 30;
+        cv.text(clock(p.position), px, py - 12, 24, '#ffffff', {font:'num'});
+        if (p.duration) cv.text(clock(p.duration), px + pw, py - 12, 24, withAlpha('#ffffff', 0.7), {align:'right', font:'num'});
+        const frac = p.duration ? Math.max(0, Math.min(1, p.position / p.duration)) : 0;
+        cv.roundRect(px, py, pw, 8, 4, withAlpha('#ffffff', 0.2));
+        if (frac > 0) cv.roundRect(px, py, Math.max(8, pw * frac), 8, 4, S);
+        const msg = m.notice ? m.notice.text : p.picture ? p.error || p.warning : '';
+        if (msg) label(cv, msg, AW / 2, py + 34, 17, m.notice && m.notice.level === 'info' ? withAlpha('#ffffff', 0.7) : t.warn, AW - 200, {align:'center'});
+        const cy = AH - 62, mid = AW / 2, idle = !p.playing;
+        const seekText = s2 => (cv2, cx, cy2, c) => cv2.text(s2, cx, cy2 + 8, 22, c, {align:'center', font:'bold'});
+        roundButton(cv, t, mid - 120, cy, 36, seekText('-15'), keep(() => a.seek(-15)), 'SEEK_BACK', {off:idle || p.busy});
+        roundButton(cv, t, mid, cy, 44, (cv2, cx, cy2, c) => {
+            if (p.playing && !p.paused) pauseGlyph(cv2, cx, cy2, 15, c); else playGlyph(cv2, cx + 4, cy2, 16, c);
+        }, keep(a.toggle), 'PLAY_PAUSE', {primary:true, off:p.busy || !m.allowed && !p.soundOnly});
+        roundButton(cv, t, mid + 120, cy, 36, seekText('+15'), keep(() => a.seek(15)), 'SEEK_FORWARD', {off:idle || p.busy || p.nearEnd});
+        brightnessControl(cv, t, p, a, mid - 190, cy - 21, 42, a.controls);
+        button(cv, t, AW - 40 - 240, cy - 21, 240, 42, 'Exit full screen', a.full, 'EXIT_FULL');
+        // anywhere above the controls: keeps them up
+        cv.target(0, 0, AW, by - 30, a.controls, 'SHOW_CONTROLS', 0);
     }
 
     /* ---------------- Connection / Logs ---------------- */
@@ -355,6 +427,7 @@ function makeUi(G, colors) {
 
     /** Draw the page m.page. m: the view model (main.js viewModel), a: the actions. */
     function draw(cv, t, m, a) {
+        if (m.page === PAGE.PLAYER && m.player && m.player.full) { drawFull(cv, t, m, a); return cv; }
         cv.clear(t.bg);
         // a faint light from the top, so the page is not one flat black
         cv.gradientRect(0, 0, W, 200, [[0, withAlpha(t.sel || t.accent, 0.06)], [1, withAlpha(t.sel || t.accent, 0)]]);

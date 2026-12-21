@@ -1,7 +1,16 @@
-# MGU Video Hub 0.4.10 (experimental)
+# MGU Video Hub 0.5.0 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.5.0
+
+- **Plays on in the background.** Another app in front (navigation, radio menu) or the app's screen closed: the sound goes on, and parked with *Also show video on* set to the cluster or HUD, the picture goes on there. Back in front, the picture returns on the central display where the sound is. *Settings > In the background: Stop playback* stops as before. The drawing loop pauses while the app is hidden, so the speed check, the mirror and this switch now also run on their own 0.5 s timer.
+- **Full screen.** *Full screen* in the player (or *Settings > Player view*) shows the video alone on the whole display: no header, no button bar, no HMI column (where the kit runs the screen; in the standard layout, the whole app area). A tap or a controller press brings the controls (seek, play / pause, brightness, *Exit full screen*) for 5 s; *Exit full screen* goes back to the window.
+- **Brightness.** *Original* (the picture as decoded), *Automatic* (dark scenes are lifted gently and slowly, bright ones stay as they are) or *Manual* with - / + in the player (levels -5 to +5; the value in between switches the mode). It changes only the video's luma (a lookup table per frame, also on the cluster / HUD); the car's display settings are not touched.
+- **The video's own frame rate.** Up to 0.4.10 every video played at 15 fps, with every third frame of a 23.98 fps film dropped unevenly. Now ffmpeg delivers the video's rate up to 30 fps (a 50 or 60 fps video at 30) and names it; the player paces at that rate. *Settings > Frame rate: 15 fps* keeps the old load. A local video the MGU cannot decode in time (4 stalls within 20 s) goes on at 15 fps by itself (`decoder.too_slow`).
+- **A sharper picture on the cluster and in full screen.** *Decode resolution: Automatic* (the new default, once for everybody) decodes 960 x 540 in full screen and with the cluster mirror on (the cluster shows 852 x 480; 640 x 360 was scaled up), else 640 x 360. The cluster takes the video's rate up to 30 fps (was 15 fixed, and timing jitter cost it frames), the HUD up to 15 (was 10).
+- **Fewer short hangs of sound and picture (likely cause).** The 0.4.10 log showed Node's external memory going up and down by 15-49 MB: every pipe chunk was copied into a new, growing buffer (about 1 MB of garbage per frame), and 0.4.10 then forced a full collection every few seconds, which stops sound and picture for a moment. Frames are now put together in reused buffers, cluster frames go out of reused buffers too, and a collection is forced only above 220 MB (0.4.10 in the car: 122 MB).
 
 ## What changed in 0.4.10
 
