@@ -40,7 +40,7 @@ assert.ok(/ANALOG=\["n64"\]/.test(html) && /m\.axes=pad\.axes/.test(html), 'stic
 assert.ok(/navigator\.getGamepads/.test(html) && /type:'gameMenu'/.test(html));
 // .chd / .iso fit several consoles: the page asks which one; BIOS files go to /bios.
 assert.ok(/"chd":\["ps1","pcecd","neocd","megacd"\]/.test(html) && /id="kind"/.test(html), 'console chooser for disc images');
-assert.ok(/id="biosform"/.test(html) && html.indexOf("api('/bios?name='") >= 0 && /syscard3\.pce/.test(html), 'BIOS upload');
+assert.ok(/id="biosform"/.test(html) && html.indexOf("post('/bios?name='") >= 0 && /syscard3\.pce/.test(html), 'BIOS upload');
 // 0.18.3: render() empties #list, which holds both forms; the BIOS list is filled through a kept reference
 // (0.18.0 looked #bioslist up while it was detached: "Cannot load the list", forms gone).
 const script = /<script>([\s\S]*)<\/script>/.exec(html)[1];
@@ -49,7 +49,9 @@ assert.ok(!/\$\('(upload|biosform|bioslist)'\)/.test(renderBody) && /function re
 assert.ok(/var upForm=\$\('upload'\),biosForm=\$\('biosform'\),biosList=\$\('bioslist'\),/.test(script));
 // 0.18.4: large pick areas; the real file input covers them, without an accept filter (iOS opened no picker).
 assert.ok(/<label class="pick"><span id="romname">[^<]*<\/span><input type="file" id="rom"><\/label>/.test(html) &&
-    /<input type="file" id="biosfile"><\/label>/.test(html) && /\.pick input\{position:absolute;top:0;left:0;width:100%;height:100%/.test(html), 'file pick areas');
+    /<input type="file" id="biosfile" multiple><\/label>/.test(html) && /\.pick input\{position:absolute;top:0;left:0;width:100%;height:100%/.test(html), 'file pick areas');
+// 0.18.5: BIOS files one after another; game uploads report their progress (XHR) and a lost connection plainly.
+assert.ok(/post\('\/bios\?name='/.test(script) && /x\.upload\.onprogress/.test(script) && /Connection to the car lost/.test(script));
 // Bigger pad (0.18.3): face buttons 40 % of the action pad, the pads up to 260 px.
 assert.ok(/\.face\{position:absolute;width:40%;height:40%/.test(html) && /#dpad\{[^}]*width:min\(46vw,260px\)/.test(html));
 new Function(/<script>([\s\S]*)<\/script>/.exec(html)[1]);

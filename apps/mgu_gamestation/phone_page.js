@@ -119,8 +119,8 @@ select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--t
 <form id="upload"><b>Add a game you own</b><label class="pick"><span id="romname">Choose a game file</span><input type="file" id="rom"></label>
 <select id="kind" hidden aria-label="Console"></select>
 <button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB / Neo Geo 256 MiB / DS 512 MiB / CD images 800 MiB.</p></form>
-<form id="biosform"><b>BIOS files</b><div id="bioslist" class="m"></div><label class="pick"><span id="biosname">Choose a BIOS file</span><input type="file" id="biosfile"></label>
-<button class="go" type="submit">Upload BIOS file</button><p id="biosresult">Use the file names shown (any letter case). ${biosHint}.</p></form></div>
+<form id="biosform"><b>BIOS files</b><div id="bioslist" class="m"></div><label class="pick"><span id="biosname">Choose BIOS files</span><input type="file" id="biosfile" multiple></label>
+<button class="go" type="submit">Upload BIOS files</button><p id="biosresult">Use the file names shown (any letter case). ${biosHint}.</p></form></div>
 <div><button class="hbtn" id="refresh">Refresh games</button>
 <button class="hbtn" id="covers">Get covers</button><input type="file" id="coverfile" accept="image/*" hidden>
 <button class="hbtn" id="log">Show diagnostic log</button>
@@ -231,8 +231,16 @@ function render(data){var l=$('list');l.innerHTML='';renderBios(data.bios);
    var c=document.createElement('button');c.className='cov';c.textContent='Cover';c.onclick=function(){pickCover(kind,g.name)};
    r.appendChild(t);r.appendChild(c);r.appendChild(d);l.appendChild(r)})});
  l.appendChild(upForm);l.appendChild(biosForm)}
-function upload(file,kind,replace){var res=$('result');res.textContent='Uploading\\u2026';
- return fetch(api('/rom?platform='+kind+'&name='+encodeURIComponent(file.name)+(replace?'&replace=1':'')),{method:'POST',body:file}).then(function(r){return r.text().then(function(t){
+// POST with upload progress (fetch has none): resolves to {ok, status, text()} like a fetch response.
+function post(path,file,progress){return new Promise(function(ok,no){var x=new XMLHttpRequest();x.open('POST',api(path));
+ if(progress&&x.upload)x.upload.onprogress=function(e){if(e.lengthComputable)progress(e.loaded,e.total)};
+ x.onload=function(){ok({ok:x.status>=200&&x.status<300,status:x.status,text:function(){return Promise.resolve(x.responseText)}})};
+ x.onerror=function(){no(Error('Connection to the car lost. Keep this page open and the phone on the car\\'s Wi-Fi until the upload is done.'))};
+ x.ontimeout=x.onerror;x.send(file)})}
+function mb(n){return (n/1048576).toFixed(n<10485760?1:0)+' MB'}
+function upload(file,kind,replace){var res=$('result'),t0=Date.now();res.textContent='Uploading\\u2026';
+ return post('/rom?platform='+kind+'&name='+encodeURIComponent(file.name)+(replace?'&replace=1':''),file,function(done,total){
+  var s=(Date.now()-t0)/1000,rate=s>1?done/s:0;res.textContent='Uploading '+Math.floor(done*100/total)+' % ('+mb(done)+' of '+mb(total)+(rate&&done<total?', about '+Math.ceil((total-done)/rate/60)+' min left':'')+')'}).then(function(r){return r.text().then(function(t){
   if(r.status===409&&!replace&&t.indexOf('already exists')>=0){if(confirm('A game with this name is already on the car. Replace it?'))return upload(file,kind,true);res.textContent='Not uploaded.';return}
   if(!r.ok)throw Error(t);res.textContent=t;$('rom').value='';chosen($('rom'),'romname','Choose a game file');$('kind').hidden=true;load()})}).catch(function(e){res.textContent=e.message})}
 function kindsOf(file){return file?EXT[(file.name.split('.').pop()||'').toLowerCase()]||[]:[]}
@@ -247,10 +255,16 @@ $('upload').addEventListener('submit',function(e){e.preventDefault();var file=$(
  var kinds=kindsOf(file),kind=kinds.length>1?$('kind').value:kinds[0];
  if(!kinds.length){$('result').textContent='Unsupported file type .'+(file.name.split('.').pop()||'');return}
  if(!kind){$('result').textContent='Pick the console this disc image is for.';return}upload(file,kind,false)});
-$('biosfile').addEventListener('change',function(){chosen($('biosfile'),'biosname','Choose a BIOS file')});
-$('biosform').addEventListener('submit',function(e){e.preventDefault();var file=$('biosfile').files[0],res=$('biosresult');if(!file){res.textContent='Choose a BIOS file first.';return}
- res.textContent='Uploading\u2026';fetch(api('/bios?name='+encodeURIComponent(file.name)),{method:'POST',body:file}).then(function(r){return r.text().then(function(t){
-  if(!r.ok)throw Error(t);res.textContent=t;$('biosfile').value='';chosen($('biosfile'),'biosname','Choose a BIOS file');load()})}).catch(function(e){res.textContent=e.message})});
+// Several BIOS files at once (0.18.5), e.g. bios7.bin, bios9.bin and firmware.bin for the DS: one after another.
+function biosChosen(){var n=$('biosfile').files.length;chosen($('biosfile'),'biosname','Choose BIOS files');if(n>1)$('biosname').textContent=n+' files chosen'}
+$('biosfile').addEventListener('change',biosChosen);
+$('biosform').addEventListener('submit',function(e){e.preventDefault();var files=Array.prototype.slice.call($('biosfile').files),res=$('biosresult'),lines=[];
+ if(!files.length){res.textContent='Choose BIOS files first.';return}
+ var next=function(i){if(i>=files.length){res.textContent=lines.join(' ');$('biosfile').value='';biosChosen();load();return}
+  res.textContent='Uploading '+files[i].name+(files.length>1?' ('+(i+1)+' of '+files.length+')':'')+'\u2026';
+  post('/bios?name='+encodeURIComponent(files[i].name),files[i]).then(function(r){return r.text().then(function(t){lines.push(r.ok?t:files[i].name+': '+t)})},
+   function(err){lines.push(files[i].name+': '+err.message)}).then(function(){next(i+1)})};
+ next(0)});
 $('open').addEventListener('click',function(){release();$('games').className='open';load()});
 $('close').addEventListener('click',function(){$('games').className=''});
 $('refresh').addEventListener('click',load);

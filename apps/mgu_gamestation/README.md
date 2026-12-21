@@ -1,10 +1,17 @@
-# Game Station 0.18.4
+# Game Station 0.18.5
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs.
 
 ## Passenger play while moving
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
+
+## New in 0.18.5: several BIOS files at once, upload progress
+
+- **Several BIOS files at once**: pick e.g. `bios7.bin`, `bios9.bin` and `firmware.bin` for the DS together; they are uploaded one after another and each gets its own result line.
+- **Upload progress** for games: percent, MB and the time left, so a large DS game shows that it is still going.
+- **A lost connection says so** ("Connection to the car lost ...") instead of Safari's bare `Load failed`, and the car logs a broken upload with how much arrived and after how long (`upload nds/... not completed: ... of ... bytes in ... s`). The HTTP server no longer cuts a slow upload for inactivity; the 15-minute limit stays.
+- Keep the page open and the phone on the car's Wi-Fi during a large upload: when the screen locks, iOS stops the transfer.
 
 ## New in 0.18.4: choosing a file on the phone works again
 

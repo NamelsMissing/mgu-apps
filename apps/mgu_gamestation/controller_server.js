@@ -239,12 +239,18 @@ class ControllerServer {
         try { upload = this.library.stageDisc(kind, name, replace); }
         catch (e) { return reply(res, 500, 'Cannot start the upload: ' + e.message); }
         const stream = upload.stream;
-        let size = 0, done = false;
+        let size = 0, done = false, stored = false;
+        const started = Date.now(), declared = Number(req.headers['content-length'] || 0);
         this.activeUpload = req;
-        const deadline = setTimeout(() => { finish(); req.destroy(); }, 15 * 60 * 1000);
+        // A large game over the car's Wi-Fi takes minutes: no idle cut by the HTTP server, only the overall limit.
+        if (typeof req.setTimeout === 'function') req.setTimeout(0);
+        const deadline = setTimeout(() => { this.log.warn('[GameStation] upload ' + kind + '/' + name + ' stopped after 15 min'); finish(); req.destroy(); }, 15 * 60 * 1000);
         const finish = () => {
             if (done) return;
             done = true;
+            // 0.18.5: a broken upload ("Load failed" on the phone) is logged with how far it came.
+            if (!stored) this.log.warn('[GameStation] upload ' + kind + '/' + name + ' not completed: ' + size + ' of ' + declared +
+                ' bytes in ' + Math.round((Date.now() - started) / 1000) + ' s');
             clearTimeout(deadline);
             this.activeUpload = null;
             req.unpipe(stream);
@@ -275,6 +281,7 @@ class ControllerServer {
             if (done) return;
             try { upload.publish(); }
             catch (e) { return failure(e); }
+            stored = true;
             finish();
             this.log.info('[GameStation] imported ' + kind + '/' + name + ' (' + size + ' bytes)');
             if (this.events.upload) this.events.upload(kind, name);
