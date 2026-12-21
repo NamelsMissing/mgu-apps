@@ -118,7 +118,7 @@ select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--t
 <div id="list"><div class="empty">Loading&hellip;</div>
 <form id="upload"><b>Add a game you own</b><label class="pick"><span id="romname">Choose a game file</span><input type="file" id="rom"></label>
 <select id="kind" hidden aria-label="Console"></select>
-<button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB / Neo Geo 256 MiB / DS 512 MiB / CD images 800 MiB.</p></form>
+<button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB / Neo Geo 256 MiB / DS 512 MiB / CD images 800 MiB.</p><p id="store" class="m" hidden></p></form>
 <form id="biosform"><b>BIOS files</b><div id="bioslist" class="m"></div><label class="pick"><span id="biosname">Choose BIOS files</span><input type="file" id="biosfile" multiple></label>
 <button class="go" type="submit">Upload BIOS files</button><p id="biosresult">Use the file names shown (any letter case; biosnds7.rom / biosnds9.rom work too). ${biosHint}.</p></form></div>
 <div><button class="hbtn" id="refresh">Refresh games</button>
@@ -221,6 +221,7 @@ function load(){fetch(api('/roms')).then(function(r){if(!r.ok)throw Error('HTTP 
 function renderBios(bios){var b=biosList;b.innerHTML='';Object.keys(bios||{}).forEach(function(kind){var s=bios[kind],d=document.createElement('div');
  d.className=s.ready?'ok':'no';d.textContent=(NAMES[kind]||kind)+': '+s.files.map(function(f){return f.name+(f.present?' \u2713':f.required?' missing':' (optional)')}).join(', ');b.appendChild(d)})}
 function render(data){var l=$('list');l.innerHTML='';renderBios(data.bios);
+ var st=upForm.querySelector('#store');st.hidden=data.storage!==false;st.textContent='GameStation Game Storage is not running: the car keeps only about 120 MB of games for GameStation. Install or update it in the MGU Store for DS and CD games.';
  Object.keys(NAMES).forEach(function(kind){var games=(data.games||{})[kind]||[],h=document.createElement('div');h.className='sec';h.textContent=NAMES[kind]+' \\u00b7 '+games.length;l.appendChild(h);
   if(!games.length){var e=document.createElement('div');e.className='empty';e.textContent='No games yet.';l.appendChild(e)}
   games.forEach(function(g){var r=document.createElement('div');r.className='row';var t=document.createElement('div');t.className='t';t.textContent=g.title;

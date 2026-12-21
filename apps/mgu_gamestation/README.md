@@ -6,6 +6,13 @@ GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP 
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
 
+## New in 0.19.0: large games through GameStation Game Storage
+
+- **Large games fit now.** The car gives GameStation only about 120 MB of disk, so a 512 MB DS game stopped with `unknown`. The new Store tool **GameStation Game Storage** (`mgu-gamestation-storage`) stores disc games (DS, PlayStation, N64, PC Engine CD, Neo Geo, Neo Geo CD, Mega-CD) outside that limit in `/var/opt/mgu-gamestation-games`. The Store installs it with GameStation.
+- Games in both places show up in one list. They play, get box art and can be deleted as before. The car always keeps 2 GB free.
+- Without the tool the phone page says that large games need it, and a full app folder says so too.
+- Details: [native/gamestation-storage](../../native/gamestation-storage/README.md).
+
 ## New in 0.18.6: BIOS uploads that no longer hang, a clear message when storage is full
 
 - **BIOS files**: the car now reads each file completely before answering and logs every refused file with its reason, so a file no longer hangs on `Uploading ...`. Every file gets its own result line right away, and a file that gets no answer gives up after 60 s instead of blocking the ones after it.

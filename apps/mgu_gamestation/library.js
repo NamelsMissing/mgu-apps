@@ -2,6 +2,8 @@
 
 // Everything GameStation keeps on disk, in the app's own data folder:
 //   roms/<console>/<file>         games imported from a phone
+//   (large games: /var/opt/mgu-gamestation-games/roms/<console>/<file>, written by the
+//    mgu-gamestation-storage service outside the app's ~120 MiB disk quota; the app only reads there)
 //   saves/<console>/<file>.sav    battery RAM (in-game saves) per game
 //   bios/<console>/<file>         BIOS files added from a phone (names fixed per console)
 //   gamestation-state.json        the last game played (for "Continue")
@@ -11,6 +13,7 @@ const path = require('path');
 const crypto = require('crypto');
 const {consoles: CONSOLES, extensions: EXTENSIONS, MAX_ROM, maxRom, byId, validRom, validNdsHeader, validN64Header, fits,
     DISC_CHECKS, chdHeader, validBios, biosName} = require('./core_registry');
+const {StorageClient} = require('./storage_client');
 
 const MAX_STATE = 24 * 1024;
 const MAX_SAVE = 512 * 1024;
@@ -84,8 +87,12 @@ function checkDisc(file, name, kind) {
 }
 
 class Library {
-    constructor(dataDir) {
+    constructor(dataDir, options) {
+        const o = options || {};
         this.dir = dataDir;
+        this.storage = o.storage === undefined ? new StorageClient() : o.storage;
+        this.onError = o.onError || (() => {});
+        this.deleting = new Set();          // games in the storage folder the service is deleting
         this.stateFile = path.join(dataDir, 'gamestation-state.json');
         this.state = this.readState();
     }
@@ -96,20 +103,40 @@ class Library {
         return path.join(this.dir, 'saves', kind, base + '.sav');
     }
 
-    /** Games of one console, sorted by title: [{kind, name, title, size, saved}]. */
+    /** The storage service's folder for a console, or null without the service's folder. */
+    storeDir(kind) { return this.storage ? this.storage.romDir(kind) : null; }
+    /** A game file of at most maxRom bytes in `dir`, or null. */
+    fileIn(dir, kind, name) {
+        if (!dir) return null;
+        try {
+            const file = path.join(dir, name), stat = fs.lstatSync(file);
+            return stat.isFile() && stat.size <= maxRom(kind) ? {file, size: stat.size} : null;
+        } catch (_) { return null; }
+    }
+    /** Where a game is: the app's own folder first, then the storage folder. {file, size, storage} or null. */
+    locate(kind, name) {
+        if (!EXTENSIONS[kind] || !allowed(kind, name) || !plain(name)) return null;
+        const own = this.fileIn(this.romDir(kind), kind, name);
+        if (own) return {file: own.file, size: own.size, storage: false};
+        if (this.deleting.has(kind + '/' + name)) return null;
+        const stored = this.fileIn(this.storeDir(kind), kind, name);
+        return stored ? {file: stored.file, size: stored.size, storage: true} : null;
+    }
+
+    /** Games of one console, sorted by title: [{kind, name, title, size, saved, storage}]. */
     list(kind) {
         if (!EXTENSIONS[kind]) return [];
-        let names = [];
-        try { names = fs.readdirSync(this.romDir(kind)); } catch (_) { return []; }
-        return names.filter(n => allowed(kind, n) && plain(n)).map(name => {
-            let size = 0, saved = false;
-            try {
-                const stat = fs.lstatSync(path.join(this.romDir(kind), name));
-                if (!stat.isFile() || stat.size > maxRom(kind)) return null;
-                size = stat.size;
-            } catch (_) { return null; }
+        const names = new Set();
+        [this.romDir(kind), this.storeDir(kind)].forEach(dir => {
+            if (!dir) return;
+            try { fs.readdirSync(dir).forEach(n => names.add(n)); } catch (_) { /* no folder */ }
+        });
+        return Array.from(names).map(name => {
+            const where = this.locate(kind, name);
+            if (!where) return null;
+            let saved = false;
             try { saved = fs.statSync(this.saveFile(kind, name)).size > 0; } catch (_) { saved = false; }
-            return {kind, name, title: title(name), size, saved};
+            return {kind, name, title: title(name), size: where.size, saved, storage: where.storage};
         }).filter(Boolean).sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
     }
     counts() {
@@ -117,16 +144,11 @@ class Library {
         CONSOLES.forEach(k => { out[k] = this.list(k).length; });
         return out;
     }
-    has(kind, name) {
-        if (!allowed(kind, name) || !plain(name)) return false;
-        try {
-            const stat = fs.lstatSync(path.join(this.romDir(kind), name));
-            return stat.isFile() && stat.size <= maxRom(kind);
-        } catch (_) { return false; }
-    }
+    has(kind, name) { return !!this.locate(kind, name); }
     read(kind, name) {
-        if (!this.has(kind, name)) throw new Error('Game not found');
-        const file = path.resolve(this.romDir(kind), name);
+        const where = this.locate(kind, name);
+        if (!where) throw new Error('Game not found');
+        const file = path.resolve(where.file);
         if (byId[kind].disc) {
             checkDisc(file, name, kind);
             return file;
@@ -141,15 +163,51 @@ class Library {
         const clean = safeName(name);
         if (!clean || !allowed(kind, clean)) throw new Error('Unsupported file name');
         if (!validRom(kind, clean, bytes)) throw new Error('Invalid ROM file');
+        if (!replace) this.refuseExisting(kind, clean);
         mkdir(path.join(this.dir, 'roms')); mkdir(this.romDir(kind));
         const file = path.join(this.romDir(kind), clean);
         writeAtomic(file, bytes, !replace);
+        if (replace) this.dropStored(kind, clean);
         return clean;
     }
-    /** Stream a single-file disc to a private temporary file in its destination directory. */
-    stageDisc(kind, name, replace) {
+    refuseExisting(kind, name) {
+        if (!this.locate(kind, name)) return;
+        const error = new Error('A game with this name already exists.');
+        error.code = 'EEXIST';
+        throw error;
+    }
+    /** A copy in the storage folder that a new copy in the app's folder replaced. */
+    dropStored(kind, name) {
+        if (!this.storage || !this.fileIn(this.storeDir(kind), kind, name) || !this.storage.up()) return;
+        this.storage.remove(kind, name).catch(e => this.onError('remove stored ' + kind + '/' + name + ': ' + e.message));
+    }
+    /** Whether large uploads go to the storage service now. */
+    storageUp() { return !!(this.storage && this.storage.up()); }
+    /**
+     * Stream a single-file disc to a private temporary file. With the storage service and a known size
+     * it goes to the service's folder (outside the app's quota), else to the app's own folder.
+     * publish() may return a Promise (storage service).
+     */
+    stageDisc(kind, name, replace, size) {
         if (!byId[kind] || !byId[kind].disc || !plain(name) || !allowed(kind, name))
             throw new Error('Unsupported disc image name');
+        if (!replace) this.refuseExisting(kind, name);
+        if (size > 0 && this.storageUp()) {
+            const remote = this.storage.stage(kind, name, size, replace), own = path.join(this.romDir(kind), name);
+            return {
+                stream: remote.stream,
+                storage: true,
+                publish() {
+                    return remote.publish(tmp => checkDisc(tmp, name, kind)).then(stored => {
+                        // An older copy in the app's own folder would hide the new one.
+                        if (replace) { try { fs.unlinkSync(own); } catch (e) { if (e.code !== 'ENOENT') throw e; } }
+                        return stored;
+                    });
+                },
+                discard() { remote.discard(); }
+            };
+        }
+        const self = this;
         mkdir(path.join(this.dir, 'roms'));
         mkdir(this.romDir(kind));
         const file = path.join(this.romDir(kind), name);
@@ -162,6 +220,7 @@ class Library {
                 checkDisc(tmp, name, kind);
                 if (replace) fs.renameSync(tmp, file);
                 else fs.linkSync(tmp, file);
+                if (replace) self.dropStored(kind, name);
             },
             discard() {
                 stream.destroy();
@@ -171,8 +230,18 @@ class Library {
     }
     /** Delete a ROM while keeping battery RAM and states. Returns false when it did not exist. */
     remove(kind, name) {
-        if (!this.has(kind, name)) return false;
-        fs.unlinkSync(path.join(this.romDir(kind), name));
+        const where = this.locate(kind, name);
+        if (!where) return false;
+        if (where.storage) {
+            // Only the service may delete there: hidden at once, deleted a moment later.
+            const key = kind + '/' + name;
+            if (!this.storageUp()) throw new Error('GameStation Game Storage is not running');
+            this.deleting.add(key);
+            this.storage.remove(kind, name).then(() => this.deleting.delete(key), e => {
+                this.deleting.delete(key);
+                this.onError('delete ' + key + ': ' + e.message);
+            });
+        } else fs.unlinkSync(where.file);
         if (this.state.last && this.state.last.kind === kind && this.state.last.name === name) {
             this.state.last = null; this.writeState();
         }

@@ -69,7 +69,8 @@ mgu.run({
             return mode === 'immersive' || mode === 'fullscreen' || mode === 'absolute' ? mode : 'standard';
         };
         const ui = makeUi(G, kitCanvas);
-        const library = new Library(ctx.dataDir);
+        const library = new Library(ctx.dataDir, {onError: text => log.warn('[GameStation] Game Storage: ' + text)});
+        log.info('[GameStation] Game Storage ' + (library.storageUp() ? 'running: large games go to ' + library.storeDir('nds').replace(/\/nds$/, '') : 'not running: large games stay in the app folder (about 120 MB)'));
         const covers = new Covers(ctx.dataDir, log);
         // key -> {id, info, mtime, used}; info is the renderer connection's READY info (new on reconnect)
         const coverPics = new Map();

@@ -47,8 +47,8 @@ const HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff
     'Content-Security-Policy': "default-src 'self' 'unsafe-inline' ws:; object-src 'none'; frame-ancestors 'none'"};
 // The car gives every app a fixed disk quota (about 120 MiB for GameStation). Node 8 reports a full quota (EDQUOT,
 // errno 122) as "UNKNOWN: unknown error, write": shown on the phone as a plain message (0.18.6).
-const FULL_TEXT = 'The car\'s storage for GameStation is full (about 120 MB per app). Delete games or install ' +
-    '"GameStation Storage" from the Store for large games.';
+const FULL_TEXT = 'The car\'s storage for GameStation is full (about 120 MB per app). Delete games to make room.';
+const NO_STORAGE_TEXT = ' Large games go to "GameStation Game Storage": install or update it in the MGU Store.';
 function isFull(e) {
     return !!e && (e.code === 'EDQUOT' || e.code === 'ENOSPC' || e.errno === -122 || e.errno === -28 ||
         (e.code === 'UNKNOWN' && /write|open|link|rename/.test(String(e.syscall || e.message))));
@@ -186,11 +186,13 @@ class ControllerServer {
     catalog() {
         const games = {};
         Object.keys(EXTENSIONS).forEach(kind => {
-            games[kind] = this.library.list(kind).map(g => ({name: g.name, title: g.title, size: g.size, saved: g.saved}));
+            games[kind] = this.library.list(kind).map(g => ({name: g.name, title: g.title, size: g.size, saved: g.saved, storage: !!g.storage}));
         });
         const bios = {};
         platforms.forEach(p => { const status = this.library.biosStatus(p.id); if (status) bios[p.id] = status; });
-        return {games, bios, state: this.events.state ? this.events.state() : {}};
+        // Large games (DS, CD images) need the GameStation Game Storage tool: the app itself has about 120 MB.
+        const storage = !!(this.library.storageUp && this.library.storageUp());
+        return {games, bios, storage, state: this.events.state ? this.events.state() : {}};
     }
     upload(req, res, query) {
         const name = safeName(typeof query.name === 'string' ? query.name : '');
@@ -239,18 +241,24 @@ class ControllerServer {
             } catch (e) {
                 if (e.code === 'EEXIST') return reply(res, 409, 'A game with this name already exists.');
                 this.log.warn('[GameStation] upload ' + kind + '/' + name + ' failed: ' + e.message);
-                if (isFull(e)) return reply(res, 507, FULL_TEXT);
+                if (isFull(e)) return reply(res, 507, this.fullText());
                 reply(res, 500, 'Cannot store the game: ' + e.message);
             }
         });
     }
     uploadDisc(req, res, kind, name, replace, limit, tooLarge) {
         let upload;
-        try { upload = this.library.stageDisc(kind, name, replace); }
-        catch (e) { return reply(res, 500, 'Cannot start the upload: ' + e.message); }
+        const declaredSize = Number(req.headers['content-length'] || 0);
+        try { upload = this.library.stageDisc(kind, name, replace, declaredSize); }
+        catch (e) {
+            if (e.code === 'EEXIST') return reply(res, 409, 'A game with this name already exists.');
+            this.log.warn('[GameStation] upload ' + kind + '/' + name + ' cannot start: ' + e.message);
+            return reply(res, 500, 'Cannot start the upload: ' + e.message);
+        }
         const stream = upload.stream;
         let size = 0, done = false, stored = false;
-        const started = Date.now(), declared = Number(req.headers['content-length'] || 0);
+        const started = Date.now(), declared = declaredSize;
+        if (upload.storage) this.log.info('[GameStation] upload ' + kind + '/' + name + ' (' + declared + ' bytes) to GameStation Game Storage');
         this.activeUpload = req;
         // A large game over the car's Wi-Fi takes minutes: no idle cut by the HTTP server, only the overall limit.
         if (typeof req.setTimeout === 'function') req.setTimeout(0);
@@ -285,23 +293,29 @@ class ControllerServer {
             if (error.code === 'INVALID_DISC') return reply(res, 400, error.message);
             this.log.warn('[GameStation] upload ' + kind + '/' + name + ' failed: ' + error.message);
             res.setHeader('Connection', 'close');
-            if (isFull(error)) return reply(res, 507, FULL_TEXT);
+            if (isFull(error)) return reply(res, 507, this.fullText());
             reply(res, 500, 'Cannot store the game: ' + error.message);
         };
         stream.on('error', failure);
         stream.on('finish', () => {
             if (done) return;
-            try { upload.publish(); }
+            // The storage service commits asynchronously; the app's own folder synchronously.
+            let published;
+            try { published = Promise.resolve(upload.publish()); }
             catch (e) { return failure(e); }
-            stored = true;
-            finish();
-            this.log.info('[GameStation] imported ' + kind + '/' + name + ' (' + size + ' bytes)');
-            if (this.events.upload) this.events.upload(kind, name);
-            reply(res, 201, 'Added ' + name + '. Pick it on the BMW screen.');
+            published.then(() => {
+                if (done) return;
+                stored = true;
+                finish();
+                this.log.info('[GameStation] imported ' + kind + '/' + name + ' (' + size + ' bytes' + (upload.storage ? ', Game Storage' : '') + ')');
+                if (this.events.upload) this.events.upload(kind, name);
+                reply(res, 201, 'Added ' + name + '. Pick it on the BMW screen.');
+            }, failure);
         });
         req.pipe(stream);
     }
     /** A BIOS / system file (syscard3.pce, neocdz.zip, ...): the name says which console it is for. */
+    fullText() { return FULL_TEXT + (this.library.storageUp && this.library.storageUp() ? '' : NO_STORAGE_TEXT); }
     bios(req, res, query) {
         const name = String(query.name || ''), kind = biosConsole(name), limit = 8 * 1048576;
         // Always read the whole body before answering (0.18.6): an early answer with the upload still running
@@ -324,7 +338,7 @@ class ControllerServer {
                 const stored = this.library.addBios(kind, name, Buffer.concat(parts, size));
                 this.log.info('[GameStation] BIOS ' + kind + '/' + stored + ' (' + size + ' bytes)');
                 reply(res, 201, 'Saved ' + stored + ' for ' + byId[kind].title + '.');
-            } catch (e) { refuse(isFull(e) ? 507 : 400, isFull(e) ? FULL_TEXT : e.message); }
+            } catch (e) { refuse(isFull(e) ? 507 : 400, isFull(e) ? this.fullText() : e.message); }
         });
     }
     /** A box-art PNG for a game on the car (the phone fetched or converted it). */
