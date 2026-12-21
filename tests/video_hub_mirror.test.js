@@ -60,24 +60,24 @@ function checkMirror() {
     assert.strictEqual(client, undefined, 'frames before the player is active go nowhere');
     m.setActive(true);
     assert.ok(client.connected);
-    m.frame(frame(), 640, 360);
+    m.frame(frame(), 640, 360, 25);
     assert.strictEqual(client.made.length, 0, 'nothing is made before the service said hello');
     client.emit('ready');
     assert.deepStrictEqual(client.made.map(l => [l.target, l.x, l.y, l.w, l.h, l.vw, l.vh, l.fps, l.contend]),
-        [['map', 118, 0, 852, 480, 640, 360, 15, true], ['hud', 0, 14, 800, 450, 640, 360, 10, true]],
-        'the last frame is sent as soon as the service is ready');
+        [['map', 118, 0, 852, 480, 640, 360, 25, true], ['hud', 0, 14, 800, 450, 640, 360, 15, true]],
+        'the last frame is sent as soon as the service is ready; the cluster at the video\'s rate, the HUD at 15');
     // handover: above a map app's video and Cluster Lyrics' exclusive overlay, hiding them only while drawn
     assert.ok(client.made.every(l => l.klass === 'overlay' && l.exclusive === true && l.z === 900),
         'an exclusive overlay: the map app and the lyrics are suspended under it, not covering it');
     assert.strictEqual(client.frames.length, 2);
     assert.ok(client.frames.every(f => f.bytes === 640 * 360 * 3 / 2));
 
-    // rate: cluster 15 fps, HUD 10 fps
+    // rate: the cluster every frame (also when the player's timer jitters), the HUD 15 of 25, evenly
     client.frames.length = 0;
-    for (let i = 1; i <= 15; i++) { t += 1000 / 15; m.frame(frame(), 640, 360); }
+    for (let i = 1; i <= 25; i++) { t += 40 + (i % 3 === 0 ? -6 : i % 3 === 1 ? 5 : 0); m.frame(frame(), 640, 360, 25); }
     const per = ref => client.frames.filter(f => f.ref === ref).length;
-    assert.strictEqual(per(1), 15, 'cluster gets every frame');
-    assert.ok(per(2) >= 9 && per(2) <= 10, 'HUD at most 10 a second, got ' + per(2));
+    assert.strictEqual(per(1), 25, 'cluster gets every frame');
+    assert.ok(per(2) >= 14 && per(2) <= 16, 'HUD about 15 a second, got ' + per(2));
 
     client.emit('layer', 1, 'shown', '');
     client.emit('target', 'hud', 'waiting', 'stock', 'slot taken');
@@ -93,11 +93,17 @@ function checkMirror() {
     // the HUD refused: forgotten, the cluster keeps going
     client.emit('refused', 'layer', 2, 'too many video buffers on the display');
     assert.strictEqual(m.rows()[1].state, 'bad');
-    client.frames.length = 0; t += 200; m.frame(frame(), 640, 360);
+    client.frames.length = 0; t += 200; m.frame(frame(), 640, 360, 25);
     assert.deepStrictEqual(client.frames.map(f => f.ref), [1]);
 
+    // another rate (the next video at 30 fps) makes the cluster layer again
+    t += 200; m.frame(frame(), 640, 360, 30);
+    assert.ok(client.dropped.includes(1) && client.made[client.made.length - 1].fps === 30, 'remade at 30 fps');
+
     // a new size makes the layers again
-    t += 200; m.frame(Buffer.alloc(960 * 540 * 3 / 2), 960, 540);
+    const before = client.made.length;
+    t += 200; m.frame(Buffer.alloc(960 * 540 * 3 / 2), 960, 540, 30);
+    assert.ok(client.made.length > before);
     assert.ok(client.dropped.includes(1));
     assert.strictEqual(client.made[client.made.length - 1].vw, 960);
 

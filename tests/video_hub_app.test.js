@@ -64,12 +64,12 @@ async function run() {
     let frame = null, tick = null, visible = true, focus = true, speed = null, writes = 0;
     const ctx = {
         log:{info() {}, warn() {}, error() {}}, dataDir:dir, spec:{version:'0.2.0'},
-        settings:{get:key => settings[key], set:(key, value) => { settings[key] = value; }},
+        settings:{get:key => settings[key], set:(key, value) => { settings[key] = value; }, setMany:o => Object.assign(settings, o)},
         theme:() => THEMES.ice,
         signals:{watch:(iface, instance, handlers) => { speed = handlers.statusCarSpeed2; return Promise.resolve({}); }},
         display:{gpu:{ready:true, native:true, info:{video:true}, _write:() => { writes++; return true; }}, active:name => name === 'MAIN' && visible},
         ui:{onClick:(id, fn) => { clicks[id] = fn; }, onVisible:fn => { hooks.visible = fn; }, onFocus:fn => { hooks.focus = fn; },
-            hasFocus:() => focus, image:(name, cv) => { frame = cv; return Promise.resolve(); }},
+            hasFocus:() => focus, isVisible:name => name === 'MAIN' && visible, image:(name, cv) => { frame = cv; return Promise.resolve(); }},
         onTab:fn => { hooks.tab = fn; },
         canvas:(w, h) => { const r = new Recorder(w, h, {textScale:1}); r.reset(); return r; },
         loop:(name, fps, fn) => { tick = fn; },
@@ -104,9 +104,9 @@ async function run() {
         parked();
         press('ITEM_0');
         assert.ok(playing());
-        assert.deepStrictEqual(keys(), ['STOP', 'TO_LIST'], 'starting: nothing to pause yet');
+        assert.deepStrictEqual(keys(), ['BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST'], 'starting: nothing to pause yet');
         await until(() => video.frames > 3 && video.duration !== null, 5000, 'frames and length');
-        assert.deepStrictEqual(keys(), ['SEEK_BACK', 'PLAY_PAUSE', 'STOP', 'TO_LIST'], '+15 s is not offered 15 s before the end (4 s clip)');
+        assert.deepStrictEqual(keys(), ['SEEK_BACK', 'PLAY_PAUSE', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST'], '+15 s is not offered 15 s before the end (4 s clip)');
         assert.ok(hasVideoOp(), 'video rectangle drawn and the frame buffer registered');
         await until(() => video.position > 1, 3000, 'one second played');
         press('SEEK_BACK');
@@ -228,6 +228,40 @@ async function run() {
         press('PLAY_PAUSE');
         assert.ok(video.playing && !video.audioOnly, 'Play while parked brings the picture back');
         await until(() => video.frames > 0, 5000, 'picture again');
+
+        // 0.5.0: full screen and brightness from the player
+        press('FULL_SCREEN');
+        assert.strictEqual(settings.view, 'full');
+        assert.ok(keys().includes('EXIT_FULL') && keys().includes('PLAY_PAUSE'), 'full screen starts with its controls up');
+        assert.ok(hasVideoOp(), 'the picture is drawn in full screen');
+        press('BRIGHT_UP'); press('BRIGHT_UP');
+        assert.deepStrictEqual([settings.brightness, settings.brightnessLevel], ['manual', 2]);
+        assert.strictEqual(video.picture.label(), '+2', 'the frames get the new brightness');
+        press('BRIGHT_MODE');
+        assert.strictEqual(settings.brightness, 'original');
+        clicks.BTN_BACK();
+        assert.strictEqual(settings.view, 'window', 'Back leaves full screen first');
+        assert.ok(keys().includes('FULL_SCREEN'), 'and stays on the player');
+
+        // 0.5.0: another app in front: the sound goes on; back in front, the picture returns where the sound is
+        focus = false; hooks.focus();
+        assert.ok(video.playing && video.audioOnly, 'in the background: sound only');
+        const away = video.position;
+        focus = true; hooks.focus(); tick();
+        assert.ok(video.playing && !video.audioOnly, 'back in front: the picture again');
+        assert.ok(Math.abs(video.startedAt - away) < 1, 'from where the sound was');
+        await until(() => video.frames > 0, 5000, 'picture after the background');
+        visible = false; hooks.visible('MAIN', false);
+        assert.ok(video.playing && video.audioOnly, 'the screen closed: sound only');
+        visible = true; hooks.visible('MAIN', true); tick();
+        assert.ok(!video.audioOnly && video.playing, 'opened again: the picture');
+        settings.background = 'stop';
+        focus = false; hooks.focus(); focus = true;
+        assert.strictEqual(video.active, false, 'In the background: Stop playback stops as before 0.5.0');
+        settings.background = undefined;
+        parked(); press('PLAY_PAUSE');
+        await until(() => video.frames > 0, 5000, 'picture before driving off');
+
         settings.driveAudio = 'stop';
         speed({speedVehicleCentreOfGravity:640});
         assert.strictEqual(video.active, false, '"Stop playback" stops as before');
