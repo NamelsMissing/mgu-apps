@@ -84,6 +84,9 @@ header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:
 .empty{color:var(--dim);font-size:13px;padding:4px 2px}
 form{background:var(--panel);border:1px solid var(--edge);border-radius:14px;padding:14px;margin-top:10px}
 input[type=file]{width:100%;color:var(--text);margin:8px 0}
+.pick{position:relative;display:flex;align-items:center;justify-content:center;min-height:56px;margin:10px 0;padding:6px 14px;border:2px dashed var(--p);border-radius:12px;color:var(--p);font-weight:700;text-align:center;overflow:hidden;word-break:break-all}
+.pick input{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;opacity:0;font-size:16px}
+.pick.chosen{border-style:solid;color:var(--text)}
 .go{background:var(--p);color:#05070a;border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:700;width:100%}
 #result,#biosresult{margin:10px 0 0;font-size:13px;color:var(--dim)}
 select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--text);border:1px solid var(--edge);border-radius:9px;font:inherit}
@@ -113,10 +116,10 @@ select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--t
 </main>
 <section id="games"><header><h2>Games on the car</h2><button class="hbtn" id="close">Back to pad</button></header>
 <div id="list"><div class="empty">Loading&hellip;</div>
-<form id="upload"><b>Add a game you own</b><input type="file" id="rom" accept="${Object.keys(suffix).map(ext => '.' + ext).join(',')}" required>
+<form id="upload"><b>Add a game you own</b><label class="pick"><span id="romname">Choose a game file</span><input type="file" id="rom"></label>
 <select id="kind" hidden aria-label="Console"></select>
 <button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB / Neo Geo 256 MiB / DS 512 MiB / CD images 800 MiB.</p></form>
-<form id="biosform"><b>BIOS files</b><div id="bioslist" class="m"></div><input type="file" id="biosfile" accept="${biosNames.map(n => '.' + n.split('.').pop()).filter((e, i, a) => a.indexOf(e) === i).join(',')}" required>
+<form id="biosform"><b>BIOS files</b><div id="bioslist" class="m"></div><label class="pick"><span id="biosname">Choose a BIOS file</span><input type="file" id="biosfile"></label>
 <button class="go" type="submit">Upload BIOS file</button><p id="biosresult">Use the file names shown (any letter case). ${biosHint}.</p></form></div>
 <div><button class="hbtn" id="refresh">Refresh games</button>
 <button class="hbtn" id="covers">Get covers</button><input type="file" id="coverfile" accept="image/*" hidden>
@@ -129,7 +132,7 @@ var q=new URLSearchParams(location.search),token=q.get('t')||'',player=q.get('p'
 var $=function(id){return document.getElementById(id)};
 var pad={keys:{},id:'',home:false};
 // The forms live at the end of #list, which render() empties: keep them (0.18.0 looked them up again while detached).
-var upForm=$('upload'),biosForm=$('biosform'),biosList=$('bioslist');
+var upForm=$('upload'),biosForm=$('biosform'),biosList=$('bioslist'),romHint=$('result').textContent;
 $('player').textContent=String(player);if(player===2)document.body.className='p2';
 var NAMES=${JSON.stringify(names)},EXT=${JSON.stringify(suffix)},BUTTONS=${JSON.stringify(buttons)};
 function api(path){return path+(path.indexOf('?')<0?'?':'&')+'t='+encodeURIComponent(token)}
@@ -231,19 +234,23 @@ function render(data){var l=$('list');l.innerHTML='';renderBios(data.bios);
 function upload(file,kind,replace){var res=$('result');res.textContent='Uploading\\u2026';
  return fetch(api('/rom?platform='+kind+'&name='+encodeURIComponent(file.name)+(replace?'&replace=1':'')),{method:'POST',body:file}).then(function(r){return r.text().then(function(t){
   if(r.status===409&&!replace&&t.indexOf('already exists')>=0){if(confirm('A game with this name is already on the car. Replace it?'))return upload(file,kind,true);res.textContent='Not uploaded.';return}
-  if(!r.ok)throw Error(t);res.textContent=t;load()})}).catch(function(e){res.textContent=e.message})}
+  if(!r.ok)throw Error(t);res.textContent=t;$('rom').value='';chosen($('rom'),'romname','Choose a game file');$('kind').hidden=true;load()})}).catch(function(e){res.textContent=e.message})}
 function kindsOf(file){return file?EXT[(file.name.split('.').pop()||'').toLowerCase()]||[]:[]}
-$('rom').addEventListener('change',function(){var kinds=kindsOf($('rom').files[0]),s=$('kind');s.innerHTML='';
+// No accept filter (0.18.4): iOS refused to open the picker with the longer extension list of 0.18.0; the page checks the type.
+function chosen(input,label,empty){var f=input.files[0],l=$(label);l.textContent=f?f.name:empty;l.parentNode.className='pick'+(f?' chosen':'');return f}
+$('rom').addEventListener('change',function(){var file=chosen($('rom'),'romname','Choose a game file'),kinds=kindsOf(file),s=$('kind');s.innerHTML='';
+ $('result').textContent=file&&!kinds.length?'Unsupported file type .'+(file.name.split('.').pop()||'')+'. '+romHint:romHint;
  if(kinds.length>1){var o=document.createElement('option');o.value='';o.textContent='Which console is this disc for?';s.appendChild(o);
   kinds.forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=NAMES[k];s.appendChild(o)})}
  s.hidden=kinds.length<2});
-$('upload').addEventListener('submit',function(e){e.preventDefault();var file=$('rom').files[0];if(!file)return;
+$('upload').addEventListener('submit',function(e){e.preventDefault();var file=$('rom').files[0];if(!file){$('result').textContent='Choose a game file first.';return}
  var kinds=kindsOf(file),kind=kinds.length>1?$('kind').value:kinds[0];
  if(!kinds.length){$('result').textContent='Unsupported file type .'+(file.name.split('.').pop()||'');return}
  if(!kind){$('result').textContent='Pick the console this disc image is for.';return}upload(file,kind,false)});
-$('biosform').addEventListener('submit',function(e){e.preventDefault();var file=$('biosfile').files[0],res=$('biosresult');if(!file)return;
+$('biosfile').addEventListener('change',function(){chosen($('biosfile'),'biosname','Choose a BIOS file')});
+$('biosform').addEventListener('submit',function(e){e.preventDefault();var file=$('biosfile').files[0],res=$('biosresult');if(!file){res.textContent='Choose a BIOS file first.';return}
  res.textContent='Uploading\u2026';fetch(api('/bios?name='+encodeURIComponent(file.name)),{method:'POST',body:file}).then(function(r){return r.text().then(function(t){
-  if(!r.ok)throw Error(t);res.textContent=t;load()})}).catch(function(e){res.textContent=e.message})});
+  if(!r.ok)throw Error(t);res.textContent=t;$('biosfile').value='';chosen($('biosfile'),'biosname','Choose a BIOS file');load()})}).catch(function(e){res.textContent=e.message})});
 $('open').addEventListener('click',function(){release();$('games').className='open';load()});
 $('close').addEventListener('click',function(){$('games').className=''});
 $('refresh').addEventListener('click',load);

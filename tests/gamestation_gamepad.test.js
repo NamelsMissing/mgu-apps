@@ -46,7 +46,10 @@ assert.ok(/id="biosform"/.test(html) && html.indexOf("api('/bios?name='") >= 0 &
 const script = /<script>([\s\S]*)<\/script>/.exec(html)[1];
 const renderBody = /function render\(data\)\{[\s\S]*?\nfunction upload\(/.exec(script)[0];
 assert.ok(!/\$\('(upload|biosform|bioslist)'\)/.test(renderBody) && /function renderBios\(bios\)\{var b=biosList;/.test(script), 'games list keeps its forms');
-assert.ok(/var upForm=\$\('upload'\),biosForm=\$\('biosform'\),biosList=\$\('bioslist'\);/.test(script));
+assert.ok(/var upForm=\$\('upload'\),biosForm=\$\('biosform'\),biosList=\$\('bioslist'\),/.test(script));
+// 0.18.4: large pick areas; the real file input covers them, without an accept filter (iOS opened no picker).
+assert.ok(/<label class="pick"><span id="romname">[^<]*<\/span><input type="file" id="rom"><\/label>/.test(html) &&
+    /<input type="file" id="biosfile"><\/label>/.test(html) && /\.pick input\{position:absolute;top:0;left:0;width:100%;height:100%/.test(html), 'file pick areas');
 // Bigger pad (0.18.3): face buttons 40 % of the action pad, the pads up to 260 px.
 assert.ok(/\.face\{position:absolute;width:40%;height:40%/.test(html) && /#dpad\{[^}]*width:min\(46vw,260px\)/.test(html));
 new Function(/<script>([\s\S]*)<\/script>/.exec(html)[1]);

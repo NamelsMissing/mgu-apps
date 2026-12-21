@@ -1,10 +1,15 @@
-# Game Station 0.18.3
+# Game Station 0.18.4
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs.
 
 ## Passenger play while moving
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
+
+## New in 0.18.4: choosing a file on the phone works again
+
+- **Large pick areas** for games and BIOS files (**Choose a game file**, **Choose a BIOS file**) instead of the small browser button. The whole area is the file field itself, so a tap anywhere on it opens the picker; afterwards it shows the chosen name.
+- **No file-type filter on the field.** On an iPhone the picker no longer opened after 0.18.0 had added the new consoles' extensions (`.car`, `.min`, `.neo`, `.xex` and others) to the filter. The page now checks the extension itself after the choice and says at once when a file type is not supported; the car checks every file again.
 
 ## New in 0.18.3: bigger pad on the phone, games list fixed
 
