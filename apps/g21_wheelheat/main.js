@@ -322,8 +322,6 @@ mgu.run({
             wheelMins: Number(ctx.settings.get('wheelMins')),
             seatDriver: ctx.settings.get('seatDriver') === true,
             seatPassenger: ctx.settings.get('seatPassenger') === true,
-            smfaDriverAuto: ctx.settings.get('smfaDriverAuto') === true,
-            smbfPassengerAuto: ctx.settings.get('smbfPassengerAuto') === true,
             seatLevel: Number(ctx.settings.get('seatLevel')),
             seatMins: Number(ctx.settings.get('seatMins')),
             rearWindowAuto: ctx.settings.get('rearWindowAuto') === true,
@@ -1187,10 +1185,10 @@ mgu.run({
             // configured -> skipped (route) -> pending -> ECU ACK. An ACK is not
             // proof of physical heating.
             const blocked = key => !viaSeatModule(c, key) && !E.allows(ecuProfile, key);
-            // With the experimental seat-module switch on, say which condition is missing.
+            // With a seat module installed, say which condition is missing.
             const skipLabel = key => {
                 const module = E.SEAT_MODULES[key];
-                const why = module && c[module.enableSetting] ? E.seatModuleBlocker(ecuProfile, c, key) : null;
+                const why = module && E.seatModuleInstalled(ecuProfile, key) ? E.seatModuleBlocker(ecuProfile, c, key) : null;
                 return why ? module.id + ': ' + why : E.routeLabel(ecuProfile, key);
             };
             const planText = (key, on, value) => {

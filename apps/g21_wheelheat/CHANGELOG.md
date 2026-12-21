@@ -1,5 +1,10 @@
 # Heating Comfort changelog
 
+## 0.6.5
+
+- The settings **Experimental SMFA driver heating** and **Experimental SMBF passenger heating** are gone. Seat modules are detected and used automatically: **Driver seat heating** and **Passenger seat heating** heat through SMFA/SMBF whenever detection finds a verified seat module (FAS_G11/BFS_G11 with 2-circuit heating, BDC_G05 or BDC_G11 not driving the seat itself). All safety checks stay: live identity and coding, a fresh OFF reading before the first ON, no write over a level set by hand. Turning a seat's heating setting off sends OFF for an app-owned activation. If a seat module is installed but a condition is missing, the Comfort tab and the `SKIP` line name it (`SMFA: …`, `SMBF: …`). The route label no longer says *read-only*.
+- Checked against the reporter's G30 screenshots from issue #28 (0.6.1): the real IHKA_G11 `D8DB` reply has the 28-byte IHKA_G05 layout (seat levels 0/0 like both `D714` readings, rear window and windscreen OFF); it is now a test case.
+
 ## 0.6.4
 
 - BDC_G11 (G30/G11): `bdc_g11.prg` has **no** `E432`/`E430`/`E434`. Its own seat heating (for seats without a seat module) is `D737` driver / `D72A` passenger (level 0-3 plus seconds, like `E432`), with `D726`/`D727` "seat heating fitted" (0/1). The NRC 0x31 that 0.6.2 accepted on `E432`/`E430` therefore proved nothing on a BDC_G11. Detection now reads `D737`/`D72A` and `D726`/`D727` there (read only, never written), and experimental seat-module heating runs only if the BDC answers NRC 0x22/0x31 on `D737`/`D72A` or reports its own seat heating as not fitted (`D726`/`D727` = 0). If `D737` is readable and `D726` is not 0, the seat stays skipped with the reason, e.g. `SMFA: BDC D737 readable, D726 = 1, needs D726 = 0`. Stored BDC_G11 profiles from 0.6.2/0.6.3 are detected again once. `E432`/`E430`/`E434` are no longer read on a BDC_G11. A G30 without seat modules stays without automatic seat heating (no write path for `D737`/`D72A`). Steering wheel `D074` has the same layout as on BDC_G05. Not yet tested on a G30.

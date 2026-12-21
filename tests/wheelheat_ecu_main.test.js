@@ -144,8 +144,10 @@ function boot(t, car, settingsOverride, dir, env) {
 function withTimers(t) { t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: T0 }); }
 const wrote = (app, did) => app.writes().filter(w => w.did === did);
 const seatWrites = (app, addr) => wrote(app, 0xD714).filter(w => w.addr === addr);
-const smfaSettings = { smfaDriverAuto: true, seatLevel: 2, wheelAuto: false };
-const smbfSettings = { smbfPassengerAuto: true, seatLevel: 2, wheelAuto: false };
+// Seat modules are used automatically for every enabled seat (no separate switch since 0.6.5).
+const smfaSettings = { seatDriver: true, seatPassenger: false, seatLevel: 2, wheelAuto: false };
+const smbfSettings = { seatDriver: false, seatPassenger: true, seatLevel: 2, wheelAuto: false };
+const bothSeats = { seatDriver: true, seatPassenger: true, seatLevel: 2, wheelAuto: false };
 
 function renewableSeats(initialLevel = 0) {
     const seats = new Map([
@@ -212,22 +214,32 @@ test('WheelHeat starts and navigates Comfort, Diagnostics, Log and native Settin
     assert.equal(page(), 0, 'the app rejects an out-of-range page index');
 });
 
-test('G05: wheel automated, seats skipped, no seat write and no seat retries', async t => {
+test('G05 with default settings: wheel via BDC, seats via their modules, a seat set by hand is left alone', async t => {
     withTimers(t);
-    const app = boot(t, G05);
+    const app = boot(t, G05); // SMFA already at level 2 (set by hand), SMBF OFF
     await app.drive(93); // 6.5 C
     await app.tick(90000);
     assert(wrote(app, 0xD074).length >= 1, 'wheel ON via BDC');
-    assert.equal(wrote(app, 0xE432).length + wrote(app, 0xE430).length, 0, 'no seat write');
-    assert(!app.writes().some(w => w.addr !== 0x40), 'nothing written outside the BDC');
-    assert.equal(app.kinds('START RETRY').filter(e => /seat/i.test(e.message)).length, 0);
-    assert(app.kinds('SKIP').some(e => /Driver seat: seat-module/.test(e.message)));
+    assert.equal(wrote(app, 0xE432).length + wrote(app, 0xE430).length, 0, 'no BDC seat write');
+    assert.deepEqual(seatWrites(app, 0x6E).map(w => w.data[2]), [3], 'passenger through SMBF without any extra switch');
+    assert.deepEqual(seatWrites(app, 0x6D), [], 'driver seat already ON by hand: no write');
+    assert(!app.writes().some(w => w.addr !== 0x40 && w.addr !== 0x6E));
+    assert.equal(app.kinds('SKIP').filter(e => /seat/i.test(e.message)).length, 0);
     const profile = JSON.parse(app.values._ecuProfile);
-    assert.equal(profile.routes.driver.route, 'seat-module');
-    // Main screen: configured vs skipped vs confirmed.
+    assert.deepEqual([profile.routes.driver.route, profile.routes.passenger.route], ['seat-module', 'seat-module']);
     const main = app.screen().join('\n');
-    assert.match(main, /Driver seat: skipped \(Seat module SMFA \(read-only\)\)/);
+    assert.match(main, /Driver seat: manual control/);
+    assert.match(main, /Passenger seat: SMBF ACK/);
     assert.match(main, /Steering wheel: BDC ON +\| +6\.8 A/);
+});
+
+test('G05 diagnostics: seat modules and IHKA read once, no BDC seat reads, no VIN', async t => {
+    withTimers(t);
+    const app = boot(t, G05, { seatDriver: false, seatPassenger: false });
+    await app.drive(93);
+    await app.tick(90000);
+    assert(!app.writes().some(w => w.addr !== 0x40), 'seats off: nothing written outside the BDC');
+    assert.match(app.screen().join('\n'), /Steering wheel: BDC ON +\| +6\.8 A/);
     // Diagnostics refresh: no BDC seat reads, module + IHKA once each.
     app.clicks.BTN_PAGE();
     const before = app.requests.length;
@@ -252,7 +264,7 @@ test('G05: wheel automated, seats skipped, no seat write and no seat retries', a
 for (const level of [1, 2, 3]) {
     test('both seat modules renew level ' + level + ' for the configured duration and send guarded OFF', async t => {
         withTimers(t);
-        const app = boot(t, renewableSeats(), Object.assign({}, smfaSettings, smbfSettings,
+        const app = boot(t, renewableSeats(), Object.assign({}, bothSeats,
             { wheelAuto: true, seatLevel: level }));
         await app.drive(93);
         await app.tick(25000);
@@ -277,12 +289,11 @@ for (const level of [1, 2, 3]) {
     });
 }
 
-test('SMBF can run independently and requires its own opt-in, route and live verification', async t => {
+test('SMBF can run independently and requires its own seat setting, route and live verification', async t => {
     withTimers(t);
     const enabled = boot(t, renewableSeats(), smbfSettings);
     const cases = [
-        [renewableSeats(), { smbfPassengerAuto: false, smfaDriverAuto: true }],
-        [renewableSeats(), { seatPassenger: false }],
+        [renewableSeats(), { seatPassenger: false, seatDriver: true }],
         [Object.assign(renewableSeats(), { '40:e430': G21['40:e430'] }), {}],
         [Object.assign(renewableSeats(), { '6e:f150': n => n === 1 ?
             G05['6e:f150'] : pos(0xF150, 0x0F, 0x2C, 0xB0) }), {}],
@@ -300,7 +311,7 @@ test('SMBF can run independently and requires its own opt-in, route and live ver
 test('STOP checks both active modules and leaves a manually changed passenger level alone', async t => {
     withTimers(t);
     const car = renewableSeats();
-    const app = boot(t, car, Object.assign({}, smfaSettings, smbfSettings));
+    const app = boot(t, car, Object.assign({}, bothSeats));
     await app.drive(93);
     await app.tick(25000);
     car.manualLevel(1, 0x6E);
@@ -313,10 +324,10 @@ test('STOP checks both active modules and leaves a manually changed passenger le
 
 test('disabling SMBF stops the passenger seat while SMFA continues its schedule', async t => {
     withTimers(t);
-    const app = boot(t, renewableSeats(), Object.assign({}, smfaSettings, smbfSettings));
+    const app = boot(t, renewableSeats(), Object.assign({}, bothSeats));
     await app.drive(93);
     await app.tick(25000);
-    app.settings.set('smbfPassengerAuto', false);
+    app.settings.set('seatPassenger', false);
     await app.tick(90000);
     assert.deepEqual(seatWrites(app, 0x6D).map(w => w.data[2]), [2, 2]);
     assert.deepEqual(seatWrites(app, 0x6E).map(w => w.data[2]), [2, 0]);
@@ -331,7 +342,7 @@ test('a rejected SMBF renewal stops only the passenger cycle', async t => {
         if (addr === 0x6E && data[2] !== 0 && ++passengerStarts > 1) return [0x7F, 0x2E, 0x22];
         return write(addr, data);
     };
-    const app = boot(t, car, Object.assign({}, smfaSettings, smbfSettings));
+    const app = boot(t, car, Object.assign({}, bothSeats));
     await app.drive(93);
     await app.tick(165000);
     assert.deepEqual(seatWrites(app, 0x6D).map(w => w.data[2]), [2, 2, 2]);
@@ -339,10 +350,10 @@ test('a rejected SMBF renewal stops only the passenger cycle', async t => {
     assert(app.kinds('SMBF REJECTED').some(e => /Passenger seat EXTEND/.test(e.message)));
 });
 
-test('SMFA stays read-only without opt-in, with invalid levels and on a conflicting route', async t => {
+test('SMFA is not written with the seat setting off, with invalid levels or on a conflicting route', async t => {
     withTimers(t);
     const cases = [
-        [renewableSeats(), { smfaDriverAuto: false }],
+        [renewableSeats(), { seatDriver: false }],
         [renewableSeats(), { seatLevel: 0 }],
         [renewableSeats(), { seatLevel: 254 }],
         [Object.assign(renewableSeats(), { '40:e432': G21['40:e432'] }), {}],
@@ -393,9 +404,9 @@ test('changing the configured SMFA level stops the acknowledged level for this i
     assert.deepEqual(wrote(app, 0xD714).map(w => w.data[2]), [3, 0]);
 });
 
-test('disabling either SMFA or overall automation sends OFF for the app-owned activation', async t => {
+test('disabling the driver seat or overall automation sends OFF for the app-owned activation', async t => {
     withTimers(t);
-    const apps = ['smfaDriverAuto', 'autoEnabled', 'seatDriver'].map(key =>
+    const apps = ['autoEnabled', 'seatDriver'].map(key =>
         [key, boot(t, renewableSeats(), smfaSettings)]);
     for (const [, app] of apps) await app.drive(93);
     const [first, ...others] = apps.map(([, app]) => app);
@@ -944,7 +955,7 @@ const G30_IDS = { '40:f150': pos(0xF150, 0x0F, 0x20, 0x50), '78:f150': pos(0xF15
 test('issue #28: G30 with BDC_G11 heats both seats through SMFA/SMBF D714', async t => {
     withTimers(t);
     const app = boot(t, Object.assign(renewableSeats(), G30_IDS),
-        Object.assign({}, smfaSettings, smbfSettings, { wheelAuto: true, seatLevel: 3, seatMins: 2 }));
+        Object.assign({}, bothSeats, { wheelAuto: true, seatLevel: 3, seatMins: 2 }));
     await app.drive(93);
     await app.tick(25000);
     const profile = JSON.parse(app.values._ecuProfile);
@@ -970,7 +981,7 @@ test('issue #28: BDC_G11 reporting its own seat heating fitted (D726 = 1) blocks
     await app.drive(93);
     await app.tick(25000);
     assert.equal(app.writes().length, 0);
-    assert(app.kinds('SKIP').some(e => /experimental SMFA control blocked: BDC D737 readable, D726 = 1, needs D726 = 0/.test(e.message)));
+    assert(app.kinds('SKIP').some(e => /; SMFA control blocked: BDC D737 readable, D726 = 1, needs D726 = 0/.test(e.message)));
     assert.match(app.screen().join('\n'), /Skipped: SMFA: BDC D737 readable, D726 = 1/);
 });
 
@@ -981,7 +992,7 @@ test('issue #28: an unverified BDC variant names the reason on screen and in the
     await app.drive(93);
     await app.tick(25000);
     assert.equal(app.writes().length, 0);
-    assert(app.kinds('SKIP').some(e => /experimental SMFA control blocked: BDC variant BDC not verified/.test(e.message)));
+    assert(app.kinds('SKIP').some(e => /; SMFA control blocked: BDC variant BDC not verified/.test(e.message)));
     assert.match(app.screen().join("\n"), /Skipped: SMFA: BDC variant BDC not verified/);
 });
 

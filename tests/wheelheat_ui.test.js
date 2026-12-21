@@ -7,14 +7,15 @@ const path = require('node:path');
 const app = require('../apps/g21_wheelheat/app.json');
 const main = fs.readFileSync(path.join(__dirname, '../apps/g21_wheelheat/main.js'), 'utf8');
 
-test('WheelHeat autostart and experimental seat-module control are opt-in', () => {
+test('WheelHeat autostart is opt-in and the settings hold no experimental switches', () => {
     const catalogEntry = require('../mgu-repo.json').components.find(entry => entry.id === app.id);
     assert.equal(app.version, catalogEntry.version);
     assert.equal(app.mguAppStartType, 'autostart');
     assert(!app.settings.some(s => s.key === 'liveControl'));
     assert.equal(app.settings.find(s => s.key === 'autoEnabled').default, false);
-    assert.equal(app.settings.find(s => s.key === 'smfaDriverAuto').default, false);
-    assert.equal(app.settings.find(s => s.key === 'smbfPassengerAuto').default, false);
+    // Seat modules are detected and used automatically (0.6.5): no separate switch.
+    assert(!app.settings.some(s => /experimental/i.test(s.label)), 'no experimental settings');
+    assert(!app.settings.some(s => s.key === 'smfaDriverAuto' || s.key === 'smbfPassengerAuto'));
     assert(!('reset' in app.settings.find(s => s.key === 'autoEnabled')),
         'updates must preserve the previously saved consent');
     assert.match(main, /ctl\.autoWrite\(data/);

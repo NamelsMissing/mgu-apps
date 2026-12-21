@@ -19,8 +19,9 @@ const { decodeSeatReadback } = require('./logic');
  *   A module that answered directly stays "present" for this BDC identity.
  * - BDC seat heating requires a readable BDC seat DID and a confirmed
  *   absent seat module. Conflicting or unresolved routes stay out of the plan.
- * - Opt-in seat-module control requires the configuration reported in issue #2
- *   (BDC_G05) or issue #28 (BDC_G11, G30); see seatModuleBlocker().
+ * - Seat-module control (automatic since 0.6.5, no separate switch) requires the
+ *   configuration reported in issue #2 (BDC_G05) or issue #28 (BDC_G11, G30);
+ *   see seatModuleBlocker().
  *   Detection never grants a write. SafeDiag checks the target live.
  * - BDC_G11 (0.6.4) has no 0xE432 / 0xE430 / 0xE434 at all (bdc_g11.prg), so
  *   NRC 31 there proves nothing. Its own seat heating is 0xD737 / 0xD72A
@@ -64,9 +65,9 @@ const bdcReadKeys = sgbd => BDC_SEAT[sgbd] ?
 const MODULE_DID = { seat: 0xD714, coded: 0xD701 };
 const SEAT_MODULES = {
     driver: { id: 'SMFA', addr: 0x6D, name: 'Seat module driver', index: '0F21F0',
-        sgbd: 'FAS_G11', enableSetting: 'smfaDriverAuto', seatSetting: 'seatDriver' },
+        sgbd: 'FAS_G11', seatSetting: 'seatDriver' },
     passenger: { id: 'SMBF', addr: 0x6E, name: 'Seat module passenger', index: '0F21F0',
-        sgbd: 'BFS_G11', enableSetting: 'smbfPassengerAuto', seatSetting: 'seatPassenger' },
+        sgbd: 'BFS_G11', seatSetting: 'seatPassenger' },
 };
 const isModuleHeatLevel = level => Number.isInteger(level) && level >= 1 && level <= 3;
 const IHKA_DID = { status: 0xD8DB };
@@ -510,12 +511,12 @@ function allows(profile, device) {
 const SEAT_MODULE_BDCS = new Set(['BDC_G05', 'BDC_G11']);
 const BDC_NOT_SEAT_PATH = new Set([0x22, 0x31]);
 
-/** First reason why opt-in seat-module heating may not run for this seat,
- * or null if it may. Short text for the Comfort tab and the SKIP log line. */
+/** First reason why seat-module heating may not run for this seat, or null
+ * if it may. Short text for the Comfort tab and the SKIP log line. */
 function seatModuleBlocker(profile, cfg, side) {
     const module = SEAT_MODULES[side];
     if (!module) return 'unknown seat';
-    if (!cfg || cfg[module.enableSetting] !== true) return 'experimental ' + module.id + ' switch off';
+    if (!cfg || cfg[module.seatSetting] !== true) return 'seat heating setting off';
     if (!isModuleHeatLevel(cfg.seatLevel)) return 'seat level must be 1-3';
     if (!profile || !profile.ecus) return 'control units not detected';
     const bdc = profile.ecus.BDC, ecu = profile.ecus[module.id];
@@ -551,9 +552,16 @@ function bdcSeatBlocker(profile, side) {
     return name + ' ' + describe(read) + ', needs NRC 22/31';
 }
 
-/** Eligibility for this seat's control-unit layout and opt-in setting. */
+/** Eligibility for this seat's control-unit layout and seat setting. */
 function allowsSeatModule(profile, cfg, side) {
     return seatModuleBlocker(profile, cfg, side) === null;
+}
+
+/** True if this seat's module answered during detection. */
+function seatModuleInstalled(profile, side) {
+    const module = SEAT_MODULES[side];
+    const ecu = module && profile && profile.ecus && profile.ecus[module.id];
+    return !!ecu && ecu.presence === 'present';
 }
 
 /** Remove channels that may not be automated. Returns notes. */
@@ -564,11 +572,11 @@ function applyRoutes(cfg, profile) {
         if (!cfg[setting] || allows(profile, key)) continue;
         if ((cfg.seatModuleRoutes && cfg.seatModuleRoutes[key]) ||
             (cfg.pendingSeatRoutes && cfg.pendingSeatRoutes[key])) continue;
-        cfg[setting] = false;
         const r = profile && profile.routes[key];
         const module = SEAT_MODULES[key];
-        const blocked = module && cfg[module.enableSetting] === true ? '; experimental ' + module.id +
+        const blocked = module && seatModuleInstalled(profile, key) ? '; ' + module.id +
             ' control blocked: ' + (seatModuleBlocker(profile, cfg, key) || 'control units not verified this drive') : '';
+        cfg[setting] = false;
         skipped.push(CHANNELS[key].label + ': ' + (r ? r.route + ' - ' + r.reason : 'control units not detected yet') + blocked);
     }
     return skipped;
@@ -588,7 +596,7 @@ function routeLabel(profile, key) {
     if (!r) return 'not detected yet';
     switch (r.route) {
         case 'bdc': return 'BDC';
-        case 'seat-module': return 'Seat module ' + r.module + ' (read-only)';
+        case 'seat-module': return 'Seat module ' + r.module;
         case 'conflict': return 'BDC and ' + r.module + ' both answer (unconfirmed)';
         case 'unresolved': return 'Route not verified yet';
         case 'unavailable': return 'Not available';
@@ -615,4 +623,4 @@ module.exports = { SCHEMA, PROFILE_KEY, ID_DID, DID, BDC_SEAT, bdcDid, MODULE_DI
     IHKA_DID, SGBD, CANDIDATES, CHANNELS, DEVICE_KEY,
     ABSENT_GAP_MS, ABSENT_RUNS, sgbdName, codedSeatHeating, decodeModuleSeat, decodeIhkaSeats,
     readSeatSources, compareSources, measurementLine, classify, detect, build, load, serialize,
-    reuseDecision, allows, allowsSeatModule, seatModuleBlocker, SEAT_MODULE_BDCS, applyRoutes, readsBdcSeat, routeLabel, summary };
+    reuseDecision, allows, allowsSeatModule, seatModuleBlocker, seatModuleInstalled, SEAT_MODULE_BDCS, applyRoutes, readsBdcSeat, routeLabel, summary };

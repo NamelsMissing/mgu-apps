@@ -350,9 +350,9 @@ const G30 = Object.assign({}, G05, {
     '40:e432': nrc(0x31), '40:e430': nrc(0x31), '40:e434': nrc(0x31),
     '40:d737': nrc(0x31), '40:d72a': nrc(0x31),
 });
-const seatCfg = { smfaDriverAuto: true, smbfPassengerAuto: true, seatLevel: 3 };
+const seatCfg = { seatDriver: true, seatPassenger: true, seatLevel: 3 };
 
-test('issue #28: BDC_G11 with seat modules allows opt-in seat-module heating (D737/D72A NRC 31 or 22)', async () => {
+test('issue #28: BDC_G11 with seat modules allows seat-module heating (D737/D72A NRC 31 or 22)', async () => {
     for (const code of [0x31, 0x22]) {
         const p = await E.detect(car(Object.assign({}, G30, { '40:d737': nrc(code), '40:d72a': nrc(code) })).probe, { now: 1000 });
         assert.equal(p.ecus.BDC.sgbd, 'BDC_G11');
@@ -423,7 +423,7 @@ test('issue #28: every blocked seat-module condition is named', async () => {
     const blocker = async (replies, cfg, side = 'driver') =>
         E.seatModuleBlocker(await E.detect(car(Object.assign({}, G30, replies)).probe, { now: 1000 }),
             Object.assign({}, seatCfg, cfg), side);
-    assert.equal(await blocker({}, { smfaDriverAuto: false }), 'experimental SMFA switch off');
+    assert.equal(await blocker({}, { seatDriver: false }), 'seat heating setting off');
     assert.equal(await blocker({}, { seatLevel: 0 }), 'seat level must be 1-3');
     assert.equal(await blocker({ '40:f150': pos(0xF150, 0x0F, 0x19, 0xC0) }, {}), 'BDC variant BDC not verified');
     assert.equal(await blocker({ '6d:d701': D701(1) }, {}), 'SMFA heating 1-circuit, needs 2-circuit');
@@ -433,11 +433,11 @@ test('issue #28: every blocked seat-module condition is named', async () => {
     assert.equal(await blocker({ '40:d737': pos(0xD737, 0), '40:d726': nrc(0x31) }, {}),
         'BDC D737 readable, D726 NRC 31, needs D726 = 0');
     assert.equal(E.seatModuleBlocker(null, seatCfg, 'driver'), 'control units not detected');
-    // The SKIP line carries the reason when the experimental switch is on.
+    // The SKIP line carries the reason whenever the seat module is installed.
     const p = await E.detect(car(Object.assign({}, G30, { '40:f150': pos(0xF150, 0x0F, 0x19, 0xC0) })).probe, { now: 1000 });
     const cfg = Object.assign({ seatDriver: true, seatPassenger: true }, seatCfg);
     const notes = E.applyRoutes(cfg, p);
-    assert.match(notes[0], /^Driver seat: seat-module - .*; experimental SMFA control blocked: BDC variant BDC not verified$/);
+    assert.match(notes[0], /^Driver seat: seat-module - .*; SMFA control blocked: BDC variant BDC not verified$/);
     assert.equal(cfg.seatDriver, false);
 });
 
@@ -450,4 +450,29 @@ test('issue #28: IHKA_G11 D8DB seat levels are decoded (layout identical to IHKA
     assert.equal(s.IHKA.validity, 'valid');
     assert.deepEqual([s.IHKA.decoded.left, s.IHKA.decoded.right], [2, 0]);
     assert.equal(s.comparison.verdict, 'consistent');
+});
+
+// Real replies from the reporter's G30 (issue #28 screenshots, Heating Comfort 0.6.1 log, 14:26:11).
+test('issue #28: the real G30 replies decode consistently (IHKA_G11 D8DB, SMFA/SMBF D714, BDC D074)', async () => {
+    const W = require('../apps/g21_wheelheat/window_heat');
+    const B = require('../apps/g21_wheelheat/logic');
+    const d8db = [0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00,
+        0x00, 0x00, 0x0F, 0x0F, 0x0F, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x03];
+    assert.equal(d8db.length, 28, 'same length as RES_0xD8DB_D in ihka_g11.prg');
+    const ihka = E.decodeIhkaSeats(d8db);
+    assert.deepEqual([ihka.left, ihka.right, ihka.complete], [0, 0, true]);
+    assert.deepEqual(W.decodeStatus(d8db), { rear: 0, front: 0 }, 'rear window and windscreen OFF');
+    const c = car(Object.assign({}, G30, {
+        '6d:d714': pos(0xD714, 0x00, 0x1A, 0x00, 0x1D, 0x00, 0x00, 0x00, 0x00),
+        '6e:d714': pos(0xD714, 0x00, 0x09, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00),
+        '78:d8db': pos(0xD8DB, ...d8db) }));
+    const p = await E.detect(c.probe, { now: 1000 });
+    const s = await E.readSeatSources(c.probe, p);
+    assert.deepEqual([s.SMFA.validity, s.SMFA.decoded.level, s.SMFA.decoded.cushionC, s.SMFA.decoded.backC],
+        ['valid', 0, 26, 29]);
+    assert.deepEqual([s.SMBF.validity, s.SMBF.decoded.level], ['valid', 0]);
+    assert.equal(s.IHKA.validity, 'valid', '0.6.1 showed raw-only (layout unknown)');
+    assert.equal(s.comparison.verdict, 'consistent');
+    const wheel = B.decodeWheelReadback([0x00, 0x00, 0x00, 0x01, 0x01]);
+    assert.deepEqual([wheel.on, wheel.currentAmps, wheel.coded], [false, 0, true]);
 });

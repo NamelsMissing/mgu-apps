@@ -241,7 +241,7 @@ class SafeDiag {
         if (!module || !valid) throw new RangeError('Unsupported seat module, action or readback level');
         const starting = action !== 0 && expectedLevel === 0;
         const ready = () => this.online && this.motionKnown && allowed() &&
-            (action === 0 || this.ctx.settings.get(module.enableSetting) === true &&
+            (action === 0 || this.ctx.settings.get(module.seatSetting) === true &&
                 this.ctx.settings.get('autoEnabled') === true) &&
             Date.now() - this.lastWriteAt >= 3000;
         if (this.busy || !ready()) return { state: 'blocked', detail: 'Diagnostic guards not ready' };

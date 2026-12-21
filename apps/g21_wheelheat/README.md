@@ -15,7 +15,7 @@ Automatically control the seat, steering-wheel, rear-window and windscreen heati
 | Manual stop | Stop the app's active heating cycle. |
 | Diagnostics | View heating commands, ECU responses and session logs in a scrollable console. |
 
-## Control-unit detection (0.5.x, experimental)
+## Control-unit detection
 
 Heating Comfort no longer assumes the G21 layout (background: issue #2, a G05 with separate seat modules). Once the diagnostic connection is up, it reads
 the standard BMW identification `22 F150` (read-only, no VIN, no serial numbers) from these addresses:
@@ -23,7 +23,7 @@ the standard BMW identification `22 F150` (read-only, no VIN, no serial numbers)
 | Address | Control unit | Used for |
 | --- | --- | --- |
 | `0x40` | BDC | steering wheel `D074`, seat heating `E432` / `E430` on cars without seat modules (BDC_G11: `D737` / `D72A`, read only) |
-| `0x6D` / `0x6E` | SMFA / SMBF (seat modules) | detection, seat level and experimental heating control via `D714` |
+| `0x6D` / `0x6E` | SMFA / SMBF (seat modules) | detection, seat level and heating control via `D714` |
 | `0x78` | IHKA | detection and read-only seat level `D8DB` (cross-check) |
 
 Route per channel:
@@ -31,7 +31,7 @@ Route per channel:
 | Route | When | Automatic heating |
 | --- | --- | --- |
 | **BDC** | BDC seat DID readable **and** the matching seat module confirmed absent | yes (normal BDC readback gate) |
-| **Seat module** | seat module answers | levels 1–3 with the matching experimental setting and verified FAS_G11 or BFS_G11 configuration. Other variants provide diagnostics. |
+| **Seat module** | seat module answers | levels 1–3 when the seat's heating setting is on and the FAS_G11 or BFS_G11 configuration is verified. Other variants provide diagnostics. |
 | **Conflict** | BDC seat DID readable **and** seat module answers | no (architecture not confirmed) |
 | **Unresolved** | seat module not identified yet, or BDC seat DID not readable | no, detection retries |
 | **Not available** | NRC 0x31 | no |
@@ -73,11 +73,11 @@ and [the diagnostic definitions](../../docs/sgbd-seat-heating.md).
 The "Test next ignition ON" switch also works while the app is already running, and it applies
 to exactly one ignition.
 
-## Experimental seat-module heating
+## Seat-module heating
 
-For the driver, enable **Driver seat heating** and **Experimental SMFA driver heating**.
-For the passenger, enable **Passenger seat heating** and **Experimental SMBF passenger heating**.
-Both experimental switches default to off. Select the desired **Seat heating level** (1–3) and
+Cars with separate seat modules (SMFA driver, SMBF passenger) need no extra setting: **Driver seat heating**
+and **Passenger seat heating** use the seat module automatically when detection finds one
+(no separate switch since 0.6.5). Select the desired **Seat heating level** (1–3) and
 duration. Each seat requires a verified BDC_G05 or BDC_G11 profile (BDC_G11 since 0.6.2, G30, issue #28;
 not yet tested on that car) whose BDC seat path answers NRC 0x22 or 0x31 (BDC_G05: `E432` / `E430`;
 BDC_G11 since 0.6.4: `D737` / `D72A`, or its own seat heating reported as not fitted, `D726` / `D727` = 0), and the matching module
@@ -96,7 +96,7 @@ Grot's vehicle test confirmed the driver's level-2 command. The passenger's cont
 behavior still need a vehicle test.
 
 The app requests OFF when its configured duration ends, when the user presses STOP or when the
-setting is disabled. OFF requires fresh vehicle speed and an active ignition. If the app cannot
+seat's heating setting is turned off. OFF requires fresh vehicle speed and an active ignition. If the app cannot
 send OFF, shutdown depends on the module. Grot observed an approximately 120-second timeout at
 the driver's SMFA.
 
