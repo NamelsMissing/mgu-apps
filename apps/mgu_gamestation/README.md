@@ -1,10 +1,19 @@
-# Game Station 0.18.1
+# Game Station 0.18.2
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs.
 
 ## Passenger play while moving
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
+
+## New in 0.18.2: no gap when you change games, a sound status in the log
+
+Confirmed in the car with 0.18.1: the game sound plays on the speakers. Super Mario Bros. is silent on its title screen and in its demo on a real NES too: the music starts once a game is started with Start.
+
+- **The route stays 10 s after a game ends**, as after a pause, so the next game plays at once. In the car a new connect right after the disconnect stayed in "connecting" (`audio connection timed out`, and once `release unconfirmed`), and the next game was silent for 3 to 8 s. Leaving GameStation still gives the speakers back at once; otherwise the radio or CarPlay returns 10 s after the last game.
+- **Longer waits for AudioManager**: up to 4 s for a connect (was 1.4 s) and 5 s for a disconnect (was 3 s).
+- **A status line in the log** 5 s after the connect and then every 20 s: helper state, how much PCM the game sent and the helper played, silence, underruns and the loudest sample with the volume, e.g. `audio: status: helper playing, game PCM 1200 blocks at 48000 Hz, sent 20000 ms, played 19850 ms + 40 ms silence, starved 0, underruns 0, dropped 0/0, peak -12.3 dBFS at volume 30 %`. `peak silent` means the game itself produced no sound.
+- Changes of the route state reported by the car are logged with the raw connection state (`BMW route: Not connected (state 1)`).
 
 ## New in 0.18.1: car sound stays on once it is connected
 

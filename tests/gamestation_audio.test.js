@@ -244,6 +244,20 @@ async function checkRouting() {
     await a.route.release();
     assert.deepStrictEqual(a.links, [foreign]);
 
+    // 0.18.2: a connect that needs about 2 s (seen right after a disconnect in the car) is waited for.
+    const slow = audioManager();
+    slow.state = 'CS_CONNECTING';
+    let polls = 0;
+    const plainCall = slow.signals.call;
+    slow.signals.call = async (p, method, args, timeout) => {
+        const reply = await plainCall(p, method, args, timeout);
+        if (method === 'getListMainConnections' && slow.methods.includes('connect') && ++polls === 10)
+            slow.links.forEach(link => { link.connectionState = 'CS_CONNECTED'; });
+        return reply;
+    };
+    assert.strictEqual(await slow.route.acquire(allowed, slow.probe), DEVICE, 'connected after ten polls');
+    assert.ok(!slow.methods.includes('disconnect'));
+
     const reused = audioManager();
     await reused.route.acquire(allowed, reused.probe);
     reused.links = [{mainConnectionID: 33, sourceID: 44, sinkID: 12, connectionState: 2}];
@@ -476,6 +490,9 @@ async function checkCarTakeover() {
     assert.ok(!methods.includes('disconnect'));
     assert.ok(/of the car/.test(audio.diagnostics().route.state), audio.diagnostics().route.state);
     assert.strictEqual(states.filter(s => /^BMW route: Connected \(connection 77 of the car\)$/.test(s)).length, 1, states.join(' | '));
+    // 0.18.2: a status line in the log shows what the game sent and at what level.
+    const status = states.find(s => /^status: /.test(s));
+    assert.ok(status && /helper PCM, game PCM \d+ blocks at 48000 Hz, sent \d+ ms/.test(status) && /peak -24\.\d dBFS at volume 30 %/.test(status), status);
     // The driver picks CarPlay: no link of the source left. The stream stays (silent) while the game plays ...
     links = [{mainConnectionID: 90, sourceID: 44, sinkID: 1024, connectionState: 'CS_CONNECTED'}];
     await tick(6000);

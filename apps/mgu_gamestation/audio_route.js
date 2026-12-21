@@ -19,7 +19,10 @@ const CANDIDATES = [
     {source: 'CarLifeMedia', device: CARLIFE_DEVICE, shared: true},
 ];
 const TIMEOUT = 1800;
-const RELEASE_TRIES = 12, RELEASE_WAIT = 250;
+// Measured on an MGU (0.18.1): a connect right after a disconnect of the same source stayed CS_CONNECTING for
+// longer than 1.4 s, and its disconnect took longer than 3 s. Both waits are longer now (0.18.2).
+const CONNECT_TRIES = 20, CONNECT_WAIT = 200;
+const RELEASE_TRIES = 20, RELEASE_WAIT = 250;
 const ok = r => r && (r.amError === 'E_OK' || r.amError === 0);
 const id = n => Number.isInteger(n) && n > 0 && n <= 65535;
 const linkId = c => c.mainConnectionID === undefined ? c.connectionID : c.mainConnectionID;
@@ -159,9 +162,9 @@ class AudioRoute {
             throw new Error('AudioManager did not confirm a new GameStation connection');
         this.owner = {id: response.mainConnectionID, source: source.sourceID, sink: sink.sinkID};
         this.info.connectionID = this.owner.id;
-        for (let i = 0; i < 8 && allowed(); i++) {
+        for (let i = 0; i < CONNECT_TRIES && allowed(); i++) {
             if (await this.check(true)) return allowed() ? pick.device : null;
-            if (i < 7) await this.wait(180);
+            if (i < CONNECT_TRIES - 1) await this.wait(CONNECT_WAIT);
         }
         if (allowed()) throw new Error('BMW GameStation audio connection timed out');
         return null;
@@ -194,7 +197,8 @@ class AudioRoute {
         const car = links.filter(c => live(c) && !this.matches(c) && c.sourceID === this.info.sourceID);
         const routed = own || car.find(c => c.sinkID === this.info.sinkID);
         let state = !routed ? (car.length ? 'Source routed elsewhere by the car' : 'Switched to another source') :
-            (connected(routed) ? 'Connected' : 'Connecting') + (routed === own ? '' : ' (connection ' + linkId(routed) + ' of the car)');
+            (connected(routed) ? 'Connected' : 'Not connected (state ' + routed.connectionState + ')') +
+            (routed === own ? '' : ' (connection ' + linkId(routed) + ' of the car)');
         if (car.length && routed === own) state += ' (+' + car.length + ' link' + (car.length > 1 ? 's' : '') + ' of the car)';
         this.info.state = state;
         return {own: !!own && connected(own), sourceLive: !!own || car.length > 0, state};

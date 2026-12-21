@@ -327,8 +327,9 @@ mgu.run({
             if (ctx.controller) ctx.controller.grab(want);
             log.info('[GameStation] iDrive input ' + (want ? 'captured' : 'released') + ' mode=' + mode());
         }
-        /** Input and the emulation timer go; the sound route and stream stay for a while after a pause (`keepSound`),
-         * so the sound is back at once on resume, and go at once when the game ends or GameStation leaves the screen. */
+        /** Input and the emulation timer go; the sound route and stream stay for a while after a pause or the end of
+         * a game (`keepSound`), so the sound is back at once on resume or with the next game, and go at once when
+         * GameStation leaves the screen. */
         function releasePlay(keepSound) {
             if (keepSound) audio.hold();
             else audio.stop();
@@ -401,7 +402,9 @@ mgu.run({
             videoBuffer = null;
             log.info('[GameStation] stopped ' + session.kind + '/' + session.name);
             session = null; running = false;
-            releasePlay();
+            // The route stays HOLD_MS for the next game (0.18.2): a new connect right after the disconnect timed out
+            // in the car and the next game was silent for 3 to 8 s. checkSafety() lets it go when GameStation leaves.
+            releasePlay(true);
         }
         function start(kind, name, preferJs) {
             if (!inFront()) return;

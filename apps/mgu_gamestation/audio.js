@@ -23,6 +23,9 @@ const PROBE_MS = 5000, OPEN_MS = 6000;
 // How often a connected route is looked at, for the diagnostics only (0.18.1): what the car does with it
 // afterwards never ends the stream (audio_route.js observe()).
 const OBSERVE_MS = 5000;
+// While the car's speakers play: one status line in the log after 5 s and then every STATUS_MS (0.18.2), so
+// a log shows whether PCM reaches the helper, whether the helper plays it and at what level.
+const STATUS_MS = 20000;
 const HELPER = '/var/opt/mgu-gamestation-audio/current/mgu-gamestation-audio';
 const MAX_PENDING = RATE * 4 / 25;
 // Game sound for a paired phone (Settings > Game Audio Output > Paired phone only): 24 kHz stereo S16_LE
@@ -142,6 +145,8 @@ class AudioOutput {
         this.retryAt = this.checkAt = this.failures = 0;
         this.recheck = false;
         this.routeState = '';
+        this.statusAt = 0;
+        this.peak = 0;
         this.received = this.queued = this.blocks = this.inputRate = this.written = 0;
         this.opened = false;
         this.readyTimer = null;
@@ -263,6 +268,7 @@ class AudioOutput {
             this.routeState = this.router.info.state;
             this.onState('BMW GameStation route connected');
             this.checkAt = this.now() + OBSERVE_MS;
+            this.statusAt = this.now() + OBSERVE_MS;
         });
     }
     /** router.observe() for the log: a change of state is reported once, an AudioManager error never ends the stream. */
@@ -275,7 +281,22 @@ class AudioOutput {
         if (state !== this.routeState) this.onState('BMW route: ' + state);
         this.routeState = state;
         this.checkAt = this.now() + OBSERVE_MS;
+        if (this.now() >= this.statusAt) {
+            this.onState(this.statusLine());
+            this.statusAt = this.now() + STATUS_MS;
+        }
         return seen;
+    }
+    /** For the log: what came from the game, what the helper played, and the loudest sample since the last line. */
+    statusLine() {
+        const d = this.diagnostics(), ms = frames => Math.round(frames / (RATE / 1000));
+        const peak = this.peak ? (20 * Math.log10(this.peak / 32767)).toFixed(1) + ' dBFS' : 'silent';
+        this.peak = 0;
+        return 'status: helper ' + (d.helperState || d.state) + ', game PCM ' + d.blocks + ' blocks at ' +
+            Math.round(d.inputRate || 0) + ' Hz, sent ' + ms(d.queued) + ' ms, played ' + ms(d.written) + ' ms + ' +
+            (d.silenceMs === null ? '?' : Math.round(d.silenceMs)) + ' ms silence, starved ' + (d.starved === null ? '?' : d.starved) +
+            ', underruns ' + d.underruns + ', dropped ' + d.overflows + '/' + d.droppedFrames + ', peak ' + peak +
+            ' at volume ' + Math.round(this.volume * 100) + ' %';
     }
     runJob(work) {
         this.routeJob = Promise.resolve().then(work).catch(e => {
@@ -378,6 +399,10 @@ class AudioOutput {
             const pcm = this.converter.convert(block, this.volume);
             if (pcm.length > MAX_PENDING) { this.dropped++; this.converter.reset(); return; }
             if (pcm.length) {
+                for (let i = 0; i + 1 < pcm.length; i += 16) {
+                    const v = Math.abs(pcm.readInt16LE(i));
+                    if (v > this.peak) this.peak = v;
+                }
                 child.stdin.write(pcm);
                 this.lastWrite = now;
                 this.queued += pcm.length / 4;
