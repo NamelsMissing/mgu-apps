@@ -20,6 +20,32 @@ const FRAME_MS = 1000 / FPS;
 const SHM_DIR = '/dev/shm', SHM_PREFIX = 'mgu-video-vhub-';
 const RESOLVE_TIMEOUT_MS = 60000,   // Python start-up and Node 22's challenge solving on the MGU's CPU
       RESOLVE_CACHE_MS = 10 * 60 * 1000;
+// Sound (0.4.10): the decoder runs without "-re" and this module hands its PCM on in AUDIO_PUMP_MS steps up to
+// where the picture is, plus AUDIO_LEAD_S for the output's queue (GameStation PCM Output keeps about 96 ms and
+// drops the oldest samples of anything far beyond). With "-re" a decoder held during a stall or a pause raced
+// through the time it had "missed" when it went on, the car's output cut that burst, and the sound stayed ahead
+// of the picture by the length of the stall (about 10 s after a stalled YouTube stream).
+const AUDIO_PUMP_MS = 20, AUDIO_LEAD_S = 0.1, APLAY_LEAD_S = 0.25, AUDIO_AHEAD_S = 2, AUDIO_SKIP_S = 0.3;
+// Network inputs: ffmpeg reconnects by itself after a dropped connection or a server error (YouTube's video
+// servers answer a reopened stream with 5xx now and then: the decoder stopped after a seek).
+const HTTP_RETRY = ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1',
+    '-reconnect_on_http_error', '5xx', '-reconnect_delay_max', '4'];
+// A YouTube stream that fails all the same is looked up again and continued where it stopped, this often
+// within STREAM_RETRY_WINDOW_MS.
+const STREAM_RETRIES = 2, STREAM_RETRY_WINDOW_MS = 120000;
+// The platform stops the app above its memory limit (app.json memoryKB, measured with the decoders). Node 8
+// frees the decoders' pipe buffers lazily, so while a video plays the app collects once it holds this much.
+const GC_EXTERNAL_BYTES = 24 << 20, GC_RSS_BYTES = 128 << 20, MEMORY_LOG_MS = 30000;
+let collect;                        // global.gc, made available at run time (undefined: not looked up yet)
+function collector() {
+    if (collect !== undefined) return collect;
+    collect = null;
+    try {
+        if (typeof global.gc === 'function') collect = global.gc;
+        else { require('v8').setFlagsFromString('--expose-gc'); collect = require('vm').runInNewContext('gc'); }
+    } catch (_) { collect = null; }
+    return collect;
+}
 
 function executable(name, extraDirs) {
     const dirs = String(process.env.PATH || '').split(':').filter(Boolean).concat(extraDirs || []);
@@ -206,6 +232,7 @@ class VideoBridge {
         fs.writeSync(this.fd, b.slice(0, 4), 0, 4, 20);
         fs.writeSync(this.fd, b.slice(4), 0, 4, 16);
         this.frames++;
+        this.frameAt = Date.now();
         this.position = this.startedAt + this.frames / FPS;
         if (this.onFrame) { try { this.onFrame(frame, this.width, this.height); } catch (_) {} }
         if (this.frames === 1) this.event('INFO', 'decoder.first_frame', this.width + 'x' + this.height);
@@ -258,6 +285,7 @@ class VideoBridge {
         if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
         if (this.clock) { clearInterval(this.clock); this.clock = null; }
         if (this.carRetry) { clearTimeout(this.carRetry); this.carRetry = null; }
+        if (this.memTimer) { clearInterval(this.memTimer); this.memTimer = null; }
         this.carRetries = 0;
         this.audioOnly = false;
         if (this.child) { try { this.child.kill('SIGKILL'); } catch (_) {} this.child = null; }
@@ -276,10 +304,32 @@ class VideoBridge {
         if (!ok && this.source && this.source.type === 'youtube') this.resolved = null;
         this.event(ok ? 'INFO' : 'ERROR', 'decoder.exited',
             'code=' + code + ' frames=' + this.frames + (this.error ? ' error=' + this.error : ''));
+        if (!ok && code !== 0 && this.source && this.source.type === 'youtube') this._retryStream();
     }
-    start(source, seconds, width, audio) {
+    /**
+     * A YouTube stream that broke off (a server error after a seek, a dropped connection ffmpeg could not
+     * restore): look the video up again and go on where it stopped, a few times per video.
+     */
+    _retryStream() {
+        const source = this.source, req = this.request || {}, now = Date.now();
+        const r = this.streamRetry && this.streamRetry.id === source.id && now - this.streamRetry.at < STREAM_RETRY_WINDOW_MS ?
+            this.streamRetry : (this.streamRetry = {id: source.id, at: now, count: 0});
+        if (r.count >= STREAM_RETRIES) return;
+        r.count++;
+        const at = this.frames ? this.position : this.startedAt, gen = this.generation;
+        this.status = 'Reconnecting...'; this.error = '';
+        this.event('WARN', 'youtube.stream_retry', 'attempt=' + r.count + ' at=' + Math.round(at) + 's');
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            if (gen !== this.generation || this.playing || this.resolving) return;
+            this.start(source, at, req.width, req.audio, true);
+        }, this.opts.streamRetryMs || 800);
+    }
+    start(source, seconds, width, audio, retry) {
         this.stop();
         this.source = source;
+        this.request = {width, audio};
+        if (!retry) this.streamRetry = null;
         const gen = this.generation;
         this.position = Math.max(0, Number(seconds) || 0);
         this.duration = null;
@@ -354,10 +404,12 @@ class VideoBridge {
         }
         this.frames = 0; this.startedAt = seconds; this.tail = Buffer.alloc(0);
         this.queue = []; this.due = 0; this.decoderDone = false; this.exitCode = null; this.stderrText = '';
-        const args = ['-nostdin', '-hide_banner', '-loglevel', 'error'];
+        // Two decoder threads: about 12 MB less than one per core (measured on the MGU with a 720p H.264 file)
+        const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-threads', '2'];
         if (seconds) args.push('-ss', String(seconds));
         if (mediaProxy) args.push('-http_proxy', mediaProxy);
-        args.push('-i', input, '-an', '-vf', 'fps=' + FPS + ',scale=' + w + ':' + h + ',format=yuv420p',
+        if (online) args.push.apply(args, HTTP_RETRY);
+        args.push('-i', input, '-an', '-filter_threads', '1', '-vf', 'fps=' + FPS + ',scale=' + w + ':' + h + ',format=yuv420p',
             '-f', 'rawvideo', '-pix_fmt', 'yuv420p', 'pipe:1');
         let child;
         try { child = this.child = cp.spawn(this.ffmpeg, args, {stdio: ['ignore', 'pipe', 'pipe']}); }
@@ -368,6 +420,7 @@ class VideoBridge {
         }
         this.playing = true; this.paused = false; this.status = 'Playing';
         this.event('INFO', 'decoder.started', 'output=' + w + 'x' + h + ' fps=' + FPS + ' audio=' + audio);
+        this._watchMemory();
         child.stdout.on('data', b => { if (gen === this.generation) this._onData(b); });
         child.stderr.on('data', b => { if (gen === this.generation && this.stderrText.length < 1200) this.stderrText += b.toString('utf8'); });
         child.on('error', e => {
@@ -431,13 +484,18 @@ class VideoBridge {
             this.event('WARN', 'audio.missing', this.warning);
             return;
         }
-        const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-re'];
+        // No "-re": the PCM is paced here, by the picture (_pace).
+        const args = ['-nostdin', '-hide_banner', '-loglevel', 'error'];
         if (seconds) args.push('-ss', String(seconds));
-        if (/^https:\/\//i.test(input) && this.mediaProxyProvider()) args.push('-http_proxy', this.mediaProxyProvider());
+        if (/^https:\/\//i.test(input)) {
+            if (this.mediaProxyProvider()) args.push('-http_proxy', this.mediaProxyProvider());
+            args.push.apply(args, HTTP_RETRY);
+        }
         args.push('-i', input, '-vn', '-ac', '2', '-ar', String(rate), '-f', 's16le', 'pipe:1');
         try {
             this.audioDec = cp.spawn(this.ffmpeg, args, {stdio: ['ignore', 'pipe', 'ignore']});
-            this.audioOut = sink ? sink.output() : cp.spawn(this.aplay, ['-q', '-f', 'S16_LE', '-c', '2', '-r', String(rate)], {stdio: ['pipe', 'ignore', 'ignore']});
+            // aplay starts once its 200 ms buffer is full: it gets a larger lead than the car's output
+            this.audioOut = sink ? sink.output() : cp.spawn(this.aplay, ['-q', '-B', '200000', '-f', 'S16_LE', '-c', '2', '-r', String(rate)], {stdio: ['pipe', 'ignore', 'ignore']});
             if (this.audioOut.service) {
                 const out = this.audioOut;
                 let why = '';
@@ -459,7 +517,8 @@ class VideoBridge {
                     this.log.warn('Video Hub: DSP bypass: ' + why);
                     this.event('WARN', 'audio.dsp_bypass', why);
                 } });
-            this.audioDec.stdout.pipe(this.audioFilter).pipe(this.audioOut.stdin);
+            this.audioFilter.pipe(this.audioOut.stdin);
+            this._pace(this.audioDec, this.audioFilter, seconds || 0, rate, sink ? AUDIO_LEAD_S : APLAY_LEAD_S);
             this.audioOut.stdin.on('error', e => {
                 this.warning = 'Audio output: ' + e.message; this.event('ERROR', 'audio.output_error', this.warning);
             });
@@ -475,12 +534,93 @@ class VideoBridge {
             });
             // Silent until the first picture: the decoder needs a moment that the audio pair does not.
             if (!this.frames && !this.audioOnly) this._holdAudio(true);
-            const dec = this.audioDec;
-            dec.on('close', () => { if (this.audioOnly && this.audioDec === dec && this.playing) this._audioOnlyEnded(); });
+            const dec = this.audioDec, pcm = this.pcm;
+            // sound only: finished once the decoder ended and the PCM it left was played (_pump)
+            dec.on('close', code => {
+                pcm.done = true; pcm.code = code;
+                if (code && this.pcm === pcm) this.event('WARN', 'audio.decoder_exited', 'code=' + code);
+            });
         } catch (e) {
             this.warning = 'Audio unavailable: ' + e.message;
             this.event('ERROR', 'audio.start_failed', this.warning); this._stopAudio();
         }
+    }
+    /**
+     * The sound follows the picture: decoded PCM waits here (up to AUDIO_AHEAD_S, then the decoder waits on its
+     * pipe) and is handed on every AUDIO_PUMP_MS up to where the picture is plus a lead for the output's queue.
+     * While the picture waits (start, stall, pause) nothing is handed on and the output plays silence; sound
+     * that comes late (its own stream stalled, a route that connected late) is skipped up to the picture.
+     * Sound only: the position follows the sound (startAudioOnly), so nothing is skipped.
+     */
+    _pace(dec, filter, seconds, rate, lead) {
+        const p = this.pcm = {chunks: [], bytes: 0, clock: seconds, rate, lead, done: false, starved: true, skipped: 0, timer: null};
+        dec.stdout.on('data', b => {
+            if (this.pcm !== p) return;
+            p.chunks.push(b); p.bytes += b.length;
+            if (p.bytes >= rate * 4 * AUDIO_AHEAD_S) dec.stdout.pause();
+        });
+        p.timer = setInterval(() => this._pump(p, dec, filter), AUDIO_PUMP_MS);
+    }
+    /** Up to where the sound should have been handed on now (seconds), or null: hand on nothing. */
+    _audioTarget(lead) {
+        if (!this.playing || this.paused || this.audioHeld) return null;
+        if (this.audioOnly) return this.position + Math.min(Date.now() - (this.clockAt || Date.now()), 300) / 1000 + lead;
+        if (!this.frames) return null;
+        return this.position + Math.min(Date.now() - (this.frameAt || Date.now()), FRAME_MS * 1.5) / 1000 + lead;
+    }
+    /** Take n bytes (whole stereo frames) off the front of the PCM queue. */
+    _takePcm(p, n) {
+        n -= n % 4;
+        const parts = [];
+        while (n > 0 && p.chunks.length) {
+            const c = p.chunks[0];
+            if (c.length <= n) { parts.push(c); p.chunks.shift(); n -= c.length; }
+            else { parts.push(c.slice(0, n)); p.chunks[0] = c.slice(n); n = 0; }
+        }
+        const got = parts.reduce((a, b) => a + b.length, 0);
+        p.bytes -= got;
+        p.clock += got / (p.rate * 4);
+        return parts;
+    }
+    _pump(p, dec, filter) {
+        if (this.pcm !== p) return;
+        const target = this._audioTarget(p.lead);
+        if (target !== null) {
+            const behind = target - p.lead - p.clock;
+            if (!this.audioOnly && behind > AUDIO_SKIP_S) {
+                const before = p.clock;
+                this._takePcm(p, Math.min(p.bytes - p.bytes % 4, Math.floor(behind * p.rate) * 4));
+                p.skipped += p.clock - before;
+                if (p.skipped >= 0.5) { this.event('INFO', 'audio.resync', 'skipped=' + p.skipped.toFixed(1) + 's to the picture'); p.skipped = 0; }
+            }
+            const want = Math.floor((target - p.clock) * p.rate) * 4;
+            if (want > 0) {
+                const avail = p.bytes - p.bytes % 4;
+                const parts = this._takePcm(p, Math.min(want, avail));
+                p.starved = !p.done && avail < want;
+                if (parts.length) filter.write(parts.length === 1 ? parts[0] : Buffer.concat(parts));
+            }
+        }
+        if (p.bytes < p.rate * 4 * AUDIO_AHEAD_S && dec.stdout && dec.stdout.isPaused()) dec.stdout.resume();
+        if (p.done && p.bytes < 4 && this.audioOnly && this.audioDec === dec && this.playing) this._audioOnlyEnded(p.code);
+    }
+    /**
+     * Memory: the platform stops the app above app.json's memoryKB. While a video plays the app collects when
+     * Node holds many freed pipe buffers (Node 8 frees them late), and logs its memory now and then.
+     */
+    _watchMemory() {
+        if (this.memTimer) return;
+        let logged = 0;
+        this.memTimer = setInterval(() => {
+            const m = process.memoryUsage(), gc = collector(), now = Date.now();
+            if (gc && (m.external > GC_EXTERNAL_BYTES || m.rss > GC_RSS_BYTES)) { try { gc(); } catch (_) { /* none */ } }
+            if (now - logged >= MEMORY_LOG_MS) {
+                logged = now;
+                const after = process.memoryUsage();
+                this.event('INFO', 'memory', 'rss=' + Math.round(after.rss / 1048576) + 'MB external=' +
+                    Math.round(after.external / 1048576) + 'MB heap=' + Math.round(after.heapUsed / 1048576) + 'MB');
+            }
+        }, 1000);
     }
     /**
      * Sound only (driving): the picture's decoder and frame buffer are gone, the sound of the same input goes
@@ -502,17 +642,24 @@ class VideoBridge {
         let last = Date.now();
         this.clock = setInterval(() => {
             const now = Date.now();
-            if (gen === this.generation && this.playing && !this.paused && !this.audioHeld) this.position += (now - last) / 1000;
-            last = now;
+            // the position follows the sound: it waits while the sound has nothing to play (stream stalled)
+            if (gen === this.generation && this.playing && !this.paused && !this.audioHeld && !(this.pcm && this.pcm.starved))
+                this.position += (now - last) / 1000;
+            last = now; this.clockAt = now;
             if (this.duration && this.position >= this.duration) this.position = this.duration;
         }, 250);
+        this._watchMemory();
         this.event('INFO', 'playback.sound_only', 'audio=' + audio + ' at=' + Math.round(this.position) + 's');
         return true;
     }
-    _audioOnlyEnded() {
+    /** Sound only came to an end: the file's end, or a stream that broke off (Play goes on from the position). */
+    _audioOnlyEnded(code) {
         this._halt();
-        this.ended = true; this.status = 'Finished';
-        this.event('INFO', 'playback.sound_only_ended', 'at=' + Math.round(this.position) + 's');
+        if (code) {
+            this.status = 'Sound stopped';
+            this.warning = 'The stream broke off. Press Play to continue.';
+        } else { this.ended = true; this.status = 'Finished'; }
+        this.event('INFO', 'playback.sound_only_ended', 'at=' + Math.round(this.position) + 's' + (code ? ' code=' + code : ''));
     }
     /** Pause or resume. The decoder is never signalled: it waits on its full output pipe. */
     pause() {
@@ -553,6 +700,7 @@ class VideoBridge {
     _audioProcs() { return [this.audioDec, this.audioOut].filter(p => p && !p.service); }
     _stopAudio() {
         this.audioHeld = false;
+        if (this.pcm) { clearInterval(this.pcm.timer); this.pcm = null; }
         if (this.audioFilter) { try { this.audioFilter.destroy(); } catch (_) {} this.audioFilter = null; }
         if (this.audioDec) { try { this.audioDec.kill('SIGCONT'); this.audioDec.kill('SIGKILL'); } catch (_) {} this.audioDec = null; }
         if (this.audioOut) { const out = this.audioOut; this.audioOut = null; try { if (!out.service) out.kill('SIGCONT'); out.kill('SIGKILL'); } catch (_) {} }
@@ -560,6 +708,7 @@ class VideoBridge {
     stop() {
         const wasActive = !!(this.playing || this.resolving || this.child);
         this.generation++;
+        if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
         if (this.resolving) { try { this.resolving.kill('SIGKILL'); } catch (_) {} this.resolving = null; }
         this._halt();
         this._closeFile();
@@ -570,4 +719,4 @@ class VideoBridge {
     dispose() { this.stop(); }
 }
 module.exports = { VideoBridge, youtubeError, executable, frameHeader, rendererRegister, videoOp, resolveYoutube,
-    parseResolver, parseClock, probeDuration, sweepStale, FPS, HEADER, SLOTS, ID, MAGIC, QUEUE_FRAMES };
+    parseResolver, parseClock, probeDuration, sweepStale, collector, HTTP_RETRY, FPS, HEADER, SLOTS, ID, MAGIC, QUEUE_FRAMES };

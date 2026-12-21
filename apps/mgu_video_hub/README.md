@@ -1,7 +1,14 @@
-# MGU Video Hub 0.4.9 (experimental)
+# MGU Video Hub 0.4.10 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.4.10
+
+- **The sound stays with the picture.** With 0.4.9 the sound of a YouTube video could run ahead of the picture, by about 10 s after the stream had stalled. The audio decoder followed the wall clock (`-re`). Held during a stall or a pause, it raced through the time it had "missed" once it went on, the car's PCM output dropped that burst, and the sound stayed ahead by the length of the stall. The decoder now runs freely, and Video Hub hands its PCM on in 20 ms steps up to where the picture is, plus about 0.1 s for the output's queue (0.25 s for `aplay`). While the picture waits, nothing is handed on and the output plays silence. Sound that arrives late (its own stream stalled) is skipped up to the picture (`audio.resync` in the log).
+- **Videos from a USB stick no longer close the app after a few seconds.** The MGU log showed the platform stopping Video Hub (`shutdown requested by MainApp`, Node at 145–171 MB) about 3–6 s after the start of a local 720p video with the HUD mirror on. The app ran with the platform's default limit of 192 MB, and the two decoders add about 80 MB (measured on the MGU with that file: video decoder 61 MB, 48 MB with two threads; audio decoder 22 MB). Now the limit is 384 MB (`memoryKB` in `app.json`), the video decoder uses two threads, Node collects the decoders' freed pipe buffers while a video plays, and the log records the memory every 30 s (`memory rss=… external=… heap=…`).
+- **YouTube survives a server error after seeking.** After a seek, YouTube's video server answered `5XX Server Error` and the decoder stopped (`decoder.exited code=8`). ffmpeg now reconnects by itself after a dropped connection or a 5xx answer. A stream that fails all the same is looked up again and continues where it stopped: the player shows *Reconnecting...*, at most twice per video within 2 minutes (`youtube.stream_retry`).
+- Sound only (driving): a stream that breaks off no longer shows *Finished*. Play continues from where the sound stopped.
 
 ## What changed in 0.4.9
 

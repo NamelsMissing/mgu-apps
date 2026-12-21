@@ -38,8 +38,8 @@ async function main() {
         assert.ok(dec.args.includes('48000') && dec.args.includes('s16le'), '48 kHz S16_LE for the SmartX endpoint');
         assert.strictEqual(dec.args[dec.args.indexOf('-ss') + 1], '12.4', 'the sound starts where the picture is by then');
         dec.stdout.write(Buffer.alloc(4096, 1));
-        await new Promise(r => setImmediate(r));
-        assert.strictEqual(Buffer.concat(pcm).length, 4096, 'decoded PCM reaches the car');
+        await new Promise(r => setTimeout(r, 60));
+        assert.strictEqual(Buffer.concat(pcm).length, 4096, 'decoded PCM reaches the car (paced by the picture)');
         assert.strictEqual(bridge.warning, '', 'no warning while the car plays the sound');
         bridge.pause(); bridge.pause();
         bridge._holdAudio(true); bridge._holdAudio(false);
