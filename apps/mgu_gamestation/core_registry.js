@@ -225,15 +225,23 @@ const platforms = [
 platforms.find(p => p.id === 'nds').bios = {files: {'bios7.bin': {sizes: [16384]}, 'bios9.bin': {sizes: [4096]},
     'firmware.bin': {sizes: [131072, 262144, 524288]}}, required: []};
 
+// Other names the same dumps often carry (DeSmuME / archive names); 0.18.6.
+const BIOS_ALIASES = {'biosnds7.rom': 'bios7.bin', 'biosnds9.rom': 'bios9.bin', 'bios7.rom': 'bios7.bin', 'bios9.rom': 'bios9.bin',
+    'firmware.rom': 'firmware.bin', 'nds7.bin': 'bios7.bin', 'nds9.bin': 'bios9.bin', 'syscard3.bin': 'syscard3.pce'};
+/** The file name GameStation stores a BIOS under: lower case, a browser's " (1)" / "-1" copy suffix dropped, aliases mapped. */
+function biosName(name) {
+    let lower = String(name || '').toLowerCase().trim().replace(/(?: ?\(\d+\)|-\d)(\.[a-z0-9]+)$/, '$1');
+    return BIOS_ALIASES[lower] || lower;
+}
 /** The console a BIOS file name belongs to (names are unique across consoles), or null. */
 function biosConsole(name) {
-    const lower = String(name || '').toLowerCase();
+    const lower = biosName(name);
     const spec = platforms.find(p => p.bios && Object.prototype.hasOwnProperty.call(p.bios.files, lower));
     return spec ? spec.id : null;
 }
 /** Whether `bytes` can be the BIOS file `name` of `kind` (its size, or a zip archive). */
 function validBios(kind, name, bytes) {
-    const spec = byId[kind], rule = spec && spec.bios && spec.bios.files[String(name).toLowerCase()];
+    const spec = byId[kind], rule = spec && spec.bios && spec.bios.files[biosName(name)];
     if (!rule || !Buffer.isBuffer(bytes)) return false;
     if (rule.zip) return bytes.length > 22 && bytes.length <= 8 * 1024 * 1024 && bytes.readUInt32LE(0) === 0x04034b50;
     return rule.sizes.includes(bytes.length);
@@ -297,4 +305,4 @@ function validRom(kind, name, bytes) {
 }
 
 module.exports = {platforms, byId, consoles, extensions, detect, candidates, fits, validRom, maxRom, MAX_ROM, validNdsHeader, ndsHeaderCrc,
-    validN64Header, NATIVE_FIRST, nesNative, nesMapper, CORE_FILES, RETRO_TOOL, DISC_CHECKS, chdHeader, biosConsole, validBios};
+    validN64Header, NATIVE_FIRST, nesNative, nesMapper, CORE_FILES, RETRO_TOOL, DISC_CHECKS, chdHeader, biosConsole, biosName, validBios};

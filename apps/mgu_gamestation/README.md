@@ -6,6 +6,12 @@ GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP 
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
 
+## New in 0.18.6: BIOS uploads that no longer hang, a clear message when storage is full
+
+- **BIOS files**: the car now reads each file completely before answering and logs every refused file with its reason, so a file no longer hangs on `Uploading ...`. Every file gets its own result line right away, and a file that gets no answer gives up after 60 s instead of blocking the ones after it.
+- **More names accepted**: `biosnds7.rom` / `biosnds9.rom` (DeSmuME names), `bios7.rom`, `bios9.rom`, `firmware.rom` and copies such as `bios9 (1).bin` are stored as `bios7.bin`, `bios9.bin` and `firmware.bin`. A file of the wrong size says how large it is.
+- **Storage full**: the car gives every app about 120 MB. A game that does not fit used to show `unknown`; the phone now says that GameStation's storage on the car is full.
+
 ## New in 0.18.5: several BIOS files at once, upload progress
 
 - **Several BIOS files at once**: pick e.g. `bios7.bin`, `bios9.bin` and `firmware.bin` for the DS together; they are uploaded one after another and each gets its own result line.

@@ -88,7 +88,7 @@ input[type=file]{width:100%;color:var(--text);margin:8px 0}
 .pick input{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;opacity:0;font-size:16px}
 .pick.chosen{border-style:solid;color:var(--text)}
 .go{background:var(--p);color:#05070a;border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:700;width:100%}
-#result,#biosresult{margin:10px 0 0;font-size:13px;color:var(--dim)}
+#result,#biosresult{white-space:pre-line;margin:10px 0 0;font-size:13px;color:var(--dim)}
 select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--text);border:1px solid var(--edge);border-radius:9px;font:inherit}
 #bioslist div{margin:6px 0;font-size:13px}#bioslist .ok{color:var(--ok)}#bioslist .no{color:var(--warn)}
 @media (orientation:portrait){#pad{grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto auto;padding:10px 8px 14px;gap:8px 6px}#dpad,#actions{width:min(calc(50vw - 11px),280px);height:min(calc(50vw - 11px),280px)}#lbtn{grid-column:1}#rbtn{grid-column:2}#dpad{grid-column:1;grid-row:2}#actions{grid-column:2;grid-row:2}#mid{grid-column:1/3;grid-row:3;flex-direction:row}#hint{grid-column:1/3;grid-row:4}}
@@ -120,7 +120,7 @@ select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--t
 <select id="kind" hidden aria-label="Console"></select>
 <button class="go" type="submit">Upload to the car</button><p id="result">${romTypes.map(id => names[id] + ' (' + extensions[id].join(', ') + ')').join(' / ')}. Max 8 MiB / GBA 32 MiB / Neo Geo 256 MiB / DS 512 MiB / CD images 800 MiB.</p></form>
 <form id="biosform"><b>BIOS files</b><div id="bioslist" class="m"></div><label class="pick"><span id="biosname">Choose BIOS files</span><input type="file" id="biosfile" multiple></label>
-<button class="go" type="submit">Upload BIOS files</button><p id="biosresult">Use the file names shown (any letter case). ${biosHint}.</p></form></div>
+<button class="go" type="submit">Upload BIOS files</button><p id="biosresult">Use the file names shown (any letter case; biosnds7.rom / biosnds9.rom work too). ${biosHint}.</p></form></div>
 <div><button class="hbtn" id="refresh">Refresh games</button>
 <button class="hbtn" id="covers">Get covers</button><input type="file" id="coverfile" accept="image/*" hidden>
 <button class="hbtn" id="log">Show diagnostic log</button>
@@ -232,7 +232,7 @@ function render(data){var l=$('list');l.innerHTML='';renderBios(data.bios);
    r.appendChild(t);r.appendChild(c);r.appendChild(d);l.appendChild(r)})});
  l.appendChild(upForm);l.appendChild(biosForm)}
 // POST with upload progress (fetch has none): resolves to {ok, status, text()} like a fetch response.
-function post(path,file,progress){return new Promise(function(ok,no){var x=new XMLHttpRequest();x.open('POST',api(path));
+function post(path,file,progress,wait){return new Promise(function(ok,no){var x=new XMLHttpRequest();x.open('POST',api(path));if(wait)x.timeout=wait;
  if(progress&&x.upload)x.upload.onprogress=function(e){if(e.lengthComputable)progress(e.loaded,e.total)};
  x.onload=function(){ok({ok:x.status>=200&&x.status<300,status:x.status,text:function(){return Promise.resolve(x.responseText)}})};
  x.onerror=function(){no(Error('Connection to the car lost. Keep this page open and the phone on the car\\'s Wi-Fi until the upload is done.'))};
@@ -256,14 +256,16 @@ $('upload').addEventListener('submit',function(e){e.preventDefault();var file=$(
  if(!kinds.length){$('result').textContent='Unsupported file type .'+(file.name.split('.').pop()||'');return}
  if(!kind){$('result').textContent='Pick the console this disc image is for.';return}upload(file,kind,false)});
 // Several BIOS files at once (0.18.5), e.g. bios7.bin, bios9.bin and firmware.bin for the DS: one after another.
+// 0.18.6: every file gets its own line at once and a 60 s limit, so one stuck file no longer hides the others.
 function biosChosen(){var n=$('biosfile').files.length;chosen($('biosfile'),'biosname','Choose BIOS files');if(n>1)$('biosname').textContent=n+' files chosen'}
 $('biosfile').addEventListener('change',biosChosen);
 $('biosform').addEventListener('submit',function(e){e.preventDefault();var files=Array.prototype.slice.call($('biosfile').files),res=$('biosresult'),lines=[];
  if(!files.length){res.textContent='Choose BIOS files first.';return}
- var next=function(i){if(i>=files.length){res.textContent=lines.join(' ');$('biosfile').value='';biosChosen();load();return}
-  res.textContent='Uploading '+files[i].name+(files.length>1?' ('+(i+1)+' of '+files.length+')':'')+'\u2026';
-  post('/bios?name='+encodeURIComponent(files[i].name),files[i]).then(function(r){return r.text().then(function(t){lines.push(r.ok?t:files[i].name+': '+t)})},
-   function(err){lines.push(files[i].name+': '+err.message)}).then(function(){next(i+1)})};
+ var show=function(now){res.textContent=lines.concat(now?[now]:[]).join('\\n')};
+ var next=function(i){if(i>=files.length){show('');$('biosfile').value='';biosChosen();load();return}
+  show('Uploading '+files[i].name+(files.length>1?' ('+(i+1)+' of '+files.length+')':'')+'\u2026');
+  post('/bios?name='+encodeURIComponent(files[i].name),files[i],null,60000).then(function(r){return r.text().then(function(t){lines.push(r.ok?t:files[i].name+': '+t)})},
+   function(err){lines.push(files[i].name+': '+err.message)}).then(function(){show('');next(i+1)})};
  next(0)});
 $('open').addEventListener('click',function(){release();$('games').className='open';load()});
 $('close').addEventListener('click',function(){$('games').className=''});

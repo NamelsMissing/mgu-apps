@@ -52,6 +52,7 @@ assert.ok(/<label class="pick"><span id="romname">[^<]*<\/span><input type="file
     /<input type="file" id="biosfile" multiple><\/label>/.test(html) && /\.pick input\{position:absolute;top:0;left:0;width:100%;height:100%/.test(html), 'file pick areas');
 // 0.18.5: BIOS files one after another; game uploads report their progress (XHR) and a lost connection plainly.
 assert.ok(/post\('\/bios\?name='/.test(script) && /x\.upload\.onprogress/.test(script) && /Connection to the car lost/.test(script));
+assert.ok(/files\[i\],null,60000\)/.test(script) && /x\.timeout=wait/.test(script), 'BIOS uploads have a time limit (0.18.6)');
 // Bigger pad (0.18.3): face buttons 40 % of the action pad, the pads up to 260 px.
 assert.ok(/\.face\{position:absolute;width:40%;height:40%/.test(html) && /#dpad\{[^}]*width:min\(46vw,260px\)/.test(html));
 new Function(/<script>([\s\S]*)<\/script>/.exec(html)[1]);

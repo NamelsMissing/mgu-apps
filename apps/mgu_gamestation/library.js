@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const {consoles: CONSOLES, extensions: EXTENSIONS, MAX_ROM, maxRom, byId, validRom, validNdsHeader, validN64Header, fits,
-    DISC_CHECKS, chdHeader, validBios} = require('./core_registry');
+    DISC_CHECKS, chdHeader, validBios, biosName} = require('./core_registry');
 
 const MAX_STATE = 24 * 1024;
 const MAX_SAVE = 512 * 1024;
@@ -195,8 +195,9 @@ class Library {
     }
     /** Store a BIOS file under its canonical (lower-case) name. Returns that name. */
     addBios(kind, name, bytes) {
-        const lower = String(name || '').toLowerCase();
-        if (!validBios(kind, lower, bytes)) throw new Error('Not a valid ' + lower + ' for ' + (byId[kind] ? byId[kind].title : kind));
+        const lower = biosName(name);
+        if (!validBios(kind, lower, bytes)) throw new Error('Not a valid ' + lower + ' for ' + (byId[kind] ? byId[kind].title : kind) +
+            (Buffer.isBuffer(bytes) ? ' (' + bytes.length + ' bytes)' : ''));
         mkdir(path.join(this.dir, 'bios')); mkdir(this.biosDir(kind));
         writeAtomic(path.join(this.biosDir(kind), lower), bytes);
         return lower;

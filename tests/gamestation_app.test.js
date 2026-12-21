@@ -324,6 +324,18 @@ async function testServer() {
         assert.ok(fs.existsSync(path.join(dir, 'bios', 'pcecd', 'syscard3.pce')), 'stored under its lower-case name');
         bios = JSON.parse(call(server, 'GET', '/roms?t=' + t).body).bios;
         assert.deepStrictEqual([bios.pcecd.ready, bios.neogeo.ready], [true, true]);
+        // 0.18.6: DS dumps under their DeSmuME names or with a browser's copy suffix land as bios7.bin / bios9.bin.
+        assert.strictEqual(call(server, 'POST', '/bios?t=' + t + '&name=biosnds7.rom', null, Buffer.alloc(16384)).status, 201);
+        assert.strictEqual(call(server, 'POST', '/bios?t=' + t + '&name=bios9%20(1).bin', null, Buffer.alloc(4096)).status, 201);
+        assert.ok(/Not a valid bios7\.bin.*\(4096 bytes\)/.test(call(server, 'POST', '/bios?t=' + t + '&name=bios7.bin', null, Buffer.alloc(4096)).body));
+        assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'bios', 'nds')).sort(), ['bios7.bin', 'bios9.bin']);
+        // A full app quota (EDQUOT, "UNKNOWN" in Node 8) reads as a plain storage message.
+        const addBios = server.library.addBios;
+        server.library.addBios = () => { const e = new Error('UNKNOWN: unknown error, write'); e.code = 'UNKNOWN'; e.syscall = 'write'; throw e; };
+        const full = call(server, 'POST', '/bios?t=' + t + '&name=firmware.bin', null, Buffer.alloc(262144));
+        assert.strictEqual(full.status, 507);
+        assert.ok(/storage for GameStation is full/.test(full.body), full.body);
+        server.library.addBios = addBios;
 
         // pads: a pause command, state pushed to the phone, slot takeover after silence
         const written = [];
