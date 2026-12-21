@@ -41,5 +41,13 @@ assert.ok(/navigator\.getGamepads/.test(html) && /type:'gameMenu'/.test(html));
 // .chd / .iso fit several consoles: the page asks which one; BIOS files go to /bios.
 assert.ok(/"chd":\["ps1","pcecd","neocd","megacd"\]/.test(html) && /id="kind"/.test(html), 'console chooser for disc images');
 assert.ok(/id="biosform"/.test(html) && html.indexOf("api('/bios?name='") >= 0 && /syscard3\.pce/.test(html), 'BIOS upload');
+// 0.18.3: render() empties #list, which holds both forms; the BIOS list is filled through a kept reference
+// (0.18.0 looked #bioslist up while it was detached: "Cannot load the list", forms gone).
+const script = /<script>([\s\S]*)<\/script>/.exec(html)[1];
+const renderBody = /function render\(data\)\{[\s\S]*?\nfunction upload\(/.exec(script)[0];
+assert.ok(!/\$\('(upload|biosform|bioslist)'\)/.test(renderBody) && /function renderBios\(bios\)\{var b=biosList;/.test(script), 'games list keeps its forms');
+assert.ok(/var upForm=\$\('upload'\),biosForm=\$\('biosform'\),biosList=\$\('bioslist'\);/.test(script));
+// Bigger pad (0.18.3): face buttons 40 % of the action pad, the pads up to 260 px.
+assert.ok(/\.face\{position:absolute;width:40%;height:40%/.test(html) && /#dpad\{[^}]*width:min\(46vw,260px\)/.test(html));
 new Function(/<script>([\s\S]*)<\/script>/.exec(html)[1]);
 console.log('ok: Xbox / PlayStation controllers via the phone: positional faces, shoulders, triggers, sticks, page script');

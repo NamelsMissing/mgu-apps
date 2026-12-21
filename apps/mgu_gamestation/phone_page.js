@@ -45,27 +45,27 @@ header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:
 .hbtn{background:none;border:1px solid var(--edge);color:var(--text);border-radius:999px;padding:7px 13px;font:inherit;font-size:13px;font-weight:600}
 .hbtn.on{border-color:var(--ok);color:var(--ok)}
 #pad{flex:1;display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto 1fr auto;align-items:center;justify-items:center;padding:10px 12px 14px;gap:8px;min-height:0}
-.shoulder{grid-row:1;width:100%;max-width:200px;height:46px;border-radius:12px 12px 22px 22px}
+.shoulder{grid-row:1;width:100%;max-width:220px;height:54px;border-radius:12px 12px 22px 22px;font-size:15px}
 #left-shoulders,#right-shoulders{display:flex;align-items:center;gap:6px;grid-row:1;width:100%}
 #left-shoulders{grid-column:1}#right-shoulders{grid-column:-2;justify-content:flex-end}
-#dpad{grid-column:1;grid-row:2;position:relative;width:min(44vw,210px);height:min(44vw,210px);touch-action:none}
+#dpad{grid-column:1;grid-row:2;position:relative;width:min(46vw,260px);height:min(46vw,260px);touch-action:none}
 #dpad .arm{position:absolute;background:var(--key);border:1px solid #344055}
 #dpad .h{left:0;right:0;top:33.3%;height:33.4%;border-radius:14px}#dpad .v{top:0;bottom:0;left:33.3%;width:33.4%;border-radius:14px}
 #dpad .hub{position:absolute;left:33.3%;top:33.3%;width:33.4%;height:33.4%;background:var(--key)}
 #dpad .glow{position:absolute;width:33.4%;height:33.4%;border-radius:12px;background:var(--p);opacity:0;transition:opacity .05s}
 #dpad .glow.on{opacity:.55}
 #g-up{left:33.3%;top:0}#g-down{left:33.3%;bottom:0}#g-left{left:0;top:33.3%}#g-right{right:0;top:33.3%}
-#dpad .tri{position:absolute;color:#7f8ca0;font-size:18px;width:33.4%;height:33.4%;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#dpad .tri{position:absolute;color:#7f8ca0;font-size:22px;width:33.4%;height:33.4%;display:flex;align-items:center;justify-content:center;pointer-events:none}
 #mid{grid-column:2;grid-row:2;display:flex;flex-direction:column;gap:12px;align-items:center}
 #secondpad{display:grid;grid-template-columns:repeat(2,1fr);gap:4px}
-#secondpad button{border-radius:7px;min-width:35px;min-height:32px}
+#secondpad button{border-radius:8px;min-width:44px;min-height:40px}
 @media (orientation:portrait){#secondpad{grid-template-columns:repeat(4,1fr)}}
-.small{min-width:84px;height:38px;border-radius:19px;font-size:12px;letter-spacing:.08em}
-#actions{grid-column:3;grid-row:2;position:relative;width:min(44vw,210px);height:min(44vw,210px)}
-.face{position:absolute;width:36%;height:36%;border-radius:50%;font-size:21px}
-#a{right:0;top:32%}#b{left:32%;bottom:0}#x{left:32%;top:0}#y{left:0;top:32%}
-.playstation #a{left:32%;right:auto;top:auto;bottom:0}.playstation #b{left:auto;right:0;top:32%;bottom:auto}
-#cbtn{left:0;top:32%}
+.small{min-width:100px;height:46px;border-radius:23px;font-size:13px;letter-spacing:.08em}
+#actions{grid-column:3;grid-row:2;position:relative;width:min(46vw,260px);height:min(46vw,260px)}
+.face{position:absolute;width:40%;height:40%;border-radius:50%;font-size:24px}
+#a{right:0;top:30%}#b{left:30%;bottom:0}#x{left:30%;top:0}#y{left:0;top:30%}
+.playstation #a{left:30%;right:auto;top:auto;bottom:0}.playstation #b{left:auto;right:0;top:30%;bottom:auto}
+#cbtn{left:0;top:30%}
 #a,#b,#cbtn{background:#3a2440;border-color:#7c4a86}
 .key{background:var(--key);border:1px solid #344055;color:var(--text);font-weight:800;font-family:inherit;touch-action:none;display:flex;align-items:center;justify-content:center}
 .key.down{background:var(--p);border-color:var(--p);color:#05070a;transform:scale(.96)}
@@ -88,11 +88,11 @@ input[type=file]{width:100%;color:var(--text);margin:8px 0}
 #result,#biosresult{margin:10px 0 0;font-size:13px;color:var(--dim)}
 select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--text);border:1px solid var(--edge);border-radius:9px;font:inherit}
 #bioslist div{margin:6px 0;font-size:13px}#bioslist .ok{color:var(--ok)}#bioslist .no{color:var(--warn)}
-@media (orientation:portrait){#pad{grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto auto}#lbtn{grid-column:1}#rbtn{grid-column:2}#dpad{grid-column:1;grid-row:2}#actions{grid-column:2;grid-row:2}#mid{grid-column:1/3;grid-row:3;flex-direction:row}#hint{grid-column:1/3;grid-row:4}}
-@media (orientation:landscape) and (max-height:430px){header{padding:6px 12px}#pad{padding:4px 10px 8px}.shoulder{height:38px}#dpad,#actions{width:min(40vh,200px);height:min(40vh,200px)}#hint{display:none}}
+@media (orientation:portrait){#pad{grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto auto;padding:10px 8px 14px;gap:8px 6px}#dpad,#actions{width:min(calc(50vw - 11px),280px);height:min(calc(50vw - 11px),280px)}#lbtn{grid-column:1}#rbtn{grid-column:2}#dpad{grid-column:1;grid-row:2}#actions{grid-column:2;grid-row:2}#mid{grid-column:1/3;grid-row:3;flex-direction:row}#hint{grid-column:1/3;grid-row:4}}
+@media (orientation:landscape) and (max-height:430px){header{padding:6px 12px}#pad{padding:4px 10px 8px;gap:6px}.shoulder{height:44px}#dpad,#actions{width:min(60vh,38vw,260px);height:min(60vh,38vw,260px);width:min(60dvh,38vw,260px);height:min(60dvh,38vw,260px)}#hint{display:none}}
 [hidden]{display:none!important}
 #hexpad{grid-column:1/-1;grid-row:1/4;align-self:center;justify-self:center;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-.hex{position:static;width:clamp(38px,12vw,70px);height:clamp(38px,12vw,70px);border-radius:12px;touch-action:none}
+.hex{position:static;width:clamp(44px,14vw,84px);height:clamp(44px,14vw,84px);border-radius:12px;touch-action:none}
 #diag-log{width:100%;min-height:130px;color:var(--text);background:var(--panel);margin-top:10px}
 </style></head><body>
 <header><span class="badge">P<span id="player">1</span></span><span id="now">GameStation</span><span id="pad-ctl" hidden>&#127918;</span><span id="status">CONNECTING</span><button class="hbtn" id="sound">Sound off</button><button class="hbtn" id="pause" hidden>Pause</button><button class="hbtn" id="gameMenu" hidden>Game Menu</button><button class="hbtn" id="open">Games</button></header>
@@ -128,6 +128,8 @@ select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--t
 var q=new URLSearchParams(location.search),token=q.get('t')||'',player=q.get('p')==='2'?2:1,keys={},ws=null,timer=null,state={},buzz=!!navigator.vibrate;
 var $=function(id){return document.getElementById(id)};
 var pad={keys:{},id:'',home:false};
+// The forms live at the end of #list, which render() empties: keep them (0.18.0 looked them up again while detached).
+var upForm=$('upload'),biosForm=$('biosform'),biosList=$('bioslist');
 $('player').textContent=String(player);if(player===2)document.body.className='p2';
 var NAMES=${JSON.stringify(names)},EXT=${JSON.stringify(suffix)},BUTTONS=${JSON.stringify(buttons)};
 function api(path){return path+(path.indexOf('?')<0?'?':'&')+'t='+encodeURIComponent(token)}
@@ -212,10 +214,10 @@ $('pause').addEventListener('click',function(){send({type:state.paused?'resume':
 // Games panel: list, delete, upload.
 function size(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'}
 function load(){fetch(api('/roms')).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(render).catch(function(e){
- var l=$('list'),f=$('upload'),bf=$('biosform');l.innerHTML='';var d=document.createElement('div');d.className='empty';d.textContent='Cannot load the list: '+e.message;l.appendChild(d);l.appendChild(f);l.appendChild(bf)})}
-function renderBios(bios){var b=$('bioslist');b.innerHTML='';Object.keys(bios||{}).forEach(function(kind){var s=bios[kind],d=document.createElement('div');
+ var l=$('list');l.innerHTML='';var d=document.createElement('div');d.className='empty';d.textContent='Cannot load the list: '+e.message;l.appendChild(d);l.appendChild(upForm);l.appendChild(biosForm)})}
+function renderBios(bios){var b=biosList;b.innerHTML='';Object.keys(bios||{}).forEach(function(kind){var s=bios[kind],d=document.createElement('div');
  d.className=s.ready?'ok':'no';d.textContent=(NAMES[kind]||kind)+': '+s.files.map(function(f){return f.name+(f.present?' \u2713':f.required?' missing':' (optional)')}).join(', ');b.appendChild(d)})}
-function render(data){var l=$('list'),f=$('upload'),bf=$('biosform');l.innerHTML='';renderBios(data.bios);
+function render(data){var l=$('list');l.innerHTML='';renderBios(data.bios);
  Object.keys(NAMES).forEach(function(kind){var games=(data.games||{})[kind]||[],h=document.createElement('div');h.className='sec';h.textContent=NAMES[kind]+' \\u00b7 '+games.length;l.appendChild(h);
   if(!games.length){var e=document.createElement('div');e.className='empty';e.textContent='No games yet.';l.appendChild(e)}
   games.forEach(function(g){var r=document.createElement('div');r.className='row';var t=document.createElement('div');t.className='t';t.textContent=g.title;
@@ -225,7 +227,7 @@ function render(data){var l=$('list'),f=$('upload'),bf=$('biosform');l.innerHTML
     fetch(api('/delete?platform='+kind+'&name='+encodeURIComponent(g.name)),{method:'POST'}).then(function(r){return r.text().then(function(t){if(!r.ok)throw Error(t)})}).then(load).catch(function(e){alert(e.message)})};
    var c=document.createElement('button');c.className='cov';c.textContent='Cover';c.onclick=function(){pickCover(kind,g.name)};
    r.appendChild(t);r.appendChild(c);r.appendChild(d);l.appendChild(r)})});
- l.appendChild(f);l.appendChild(bf)}
+ l.appendChild(upForm);l.appendChild(biosForm)}
 function upload(file,kind,replace){var res=$('result');res.textContent='Uploading\\u2026';
  return fetch(api('/rom?platform='+kind+'&name='+encodeURIComponent(file.name)+(replace?'&replace=1':'')),{method:'POST',body:file}).then(function(r){return r.text().then(function(t){
   if(r.status===409&&!replace&&t.indexOf('already exists')>=0){if(confirm('A game with this name is already on the car. Replace it?'))return upload(file,kind,true);res.textContent='Not uploaded.';return}

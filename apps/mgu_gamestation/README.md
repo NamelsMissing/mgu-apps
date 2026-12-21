@@ -1,10 +1,16 @@
-# Game Station 0.18.2
+# Game Station 0.18.3
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs.
 
 ## Passenger play while moving
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
+
+## New in 0.18.3: bigger pad on the phone, games list fixed
+
+- **Bigger controls on the phone pad.** In landscape the cross and the action buttons follow the screen height (on a 390 px high phone 234 px instead of 156 px, the buttons 94 px instead of 56 px). In portrait they take the full width (cross 184 px instead of 172 px on a 390 px wide phone, buttons 74 px instead of 62 px). L/R, SELECT/START, the second D-pad and the keypad buttons are larger too.
+- **The phone's games list loads again.** Since 0.18.0 it showed `Cannot load the list: null is not an object (evaluating 'b.innerHTML=''')`, and the upload and BIOS forms were missing: the BIOS list was looked up while the list was being rebuilt.
+- Confirmed in the car with 0.18.2: the sound plays without gaps (helper `playing`, no underruns, peak about -17 dBFS at volume 30 %).
 
 ## New in 0.18.2: no gap when you change games, a sound status in the log
 
