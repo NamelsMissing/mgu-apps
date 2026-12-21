@@ -97,7 +97,7 @@
       "id": "mgu_gamestation",
       "kind": "app",
       "title": "Game Station",
-      "version": "0.19.0",
+      "version": "0.19.1",
       "path": "apps/mgu_gamestation",
       "icon": "icon.png",
       "mguHmi": [
@@ -109,7 +109,7 @@
         "mgu-game-net": "0.1.0",
         "mgu-gamestation-audio": "0.4.1",
         "mgu-gamestation-retro": "0.7.0",
-        "mgu-gamestation-storage": "0.1.0"
+        "mgu-gamestation-storage": "0.1.1"
       },
       "build": {
         "python": "tools/build_store_app.py",
@@ -221,7 +221,7 @@
       "id": "mgu-gamestation-storage",
       "kind": "tool",
       "title": "GameStation Game Storage",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "path": "native/gamestation-storage",
       "mguHmi": [
         "ID7"

@@ -1,11 +1,21 @@
-# GameStation Game Storage 0.1.0
+# GameStation Game Storage 0.1.1
+
+0.1.1 runs the service as **root without any capability** instead of `nobody`. On the car, `nobody` also has a disk quota of 400,000 KB (`repquota`), so in the first vehicle test a 512 MB DS game stopped at 410 MB with `EDQUOT` (`Unknown system error -122`). Of all users only `root` has no quota, and the group `tm_oap_app` (12202) has no group quota. The unit now has these settings:
+
+- `User=root` and `Group=12202`.
+- `CapabilityBoundingSet=` (empty) and `NoNewPrivileges=yes`.
+- `ProtectSystem=strict` with `ReadWritePaths=/var/opt/mgu-gamestation-games`, so it writes only to its games folder. `ProtectHome` and `PrivateTmp` are also set.
+- Before the start, `ExecStartPre=+` hands the folder to `root:12202` (`chown -R`, which also covers folders that 0.1.0 created as `nobody`).
+
+These settings were tried with Node 8.16.2 under systemd 237 on the MGU, with a temporary unit and folder that were removed afterwards: the write worked and the file got owner `root:12202`, mode 0640. The service also passes `errno` to the app, so a refused write shows as such on the phone. The vehicle test showed 410 MB in 37 s (about 11 MB/s) through the service.
+
 
 The car gives every OAP app a fixed disk quota on `/var/opt`: GameStation gets about 120 MB (`repquota`: 122792 KB for its uid). A Nintendo DS game of 512 MB, a PlayStation or Neo Geo CD image does not fit. The write stopped at the quota with `EDQUOT`, which Node 8 reports as `UNKNOWN`, so the phone showed `unknown` and then `connection lost`.
 
 This tool keeps the large games outside that quota:
 
-- `mgu-gamestation-storage.service` runs `server.js` as `nobody`, which has no disk quota, with the app group 12202 (`tm_oap_app`). This is the same arrangement as the audio service.
-- The games are in `/var/opt/mgu-gamestation-games/roms/<console>/`. Folders have mode 2750 and files 0640, both owned by `nobody:12202`. GameStation and its cores read them directly. Only the service writes and deletes there.
+- `mgu-gamestation-storage.service` runs `server.js` (0.1.0 as `nobody`, 0.1.1 as `root` without capabilities, see above) with the app group 12202 (`tm_oap_app`).
+- The games are in `/var/opt/mgu-gamestation-games/roms/<console>/`. Folders have mode 2750 and files 0640, both owned by `root:12202` (0.1.0: `nobody:12202`). GameStation and its cores read them directly. Only the service writes and deletes there.
 - Before the start, `ExecStartPre=+` (systemd 237 on the MGU) creates and owns the folder as root.
 - GameStation talks to `/run/mgu-gamestation-storage/store.sock` (0660, app group). Each connection carries one request as JSON lines:
   - `put` with console, file name and size, followed by exactly that many bytes. The service answers with the staged temporary file. GameStation checks the image and then sends `commit` or `discard`.

@@ -51,7 +51,8 @@ const FULL_TEXT = 'The car\'s storage for GameStation is full (about 120 MB per 
 const NO_STORAGE_TEXT = ' Large games go to "GameStation Game Storage": install or update it in the MGU Store.';
 function isFull(e) {
     return !!e && (e.code === 'EDQUOT' || e.code === 'ENOSPC' || e.errno === -122 || e.errno === -28 ||
-        (e.code === 'UNKNOWN' && /write|open|link|rename/.test(String(e.syscall || e.message))));
+        (e.code === 'UNKNOWN' && /write|open|link|rename/.test(String(e.syscall || e.message))) ||
+        /system error -122\b|EDQUOT|ENOSPC/.test(String(e.message)));
 }
 function reply(res, status, body, type) {
     const h = Object.assign({'Content-Type': type || 'text/plain; charset=utf-8'}, HEADERS);
@@ -293,7 +294,10 @@ class ControllerServer {
             if (error.code === 'INVALID_DISC') return reply(res, 400, error.message);
             this.log.warn('[GameStation] upload ' + kind + '/' + name + ' failed: ' + error.message);
             res.setHeader('Connection', 'close');
-            if (isFull(error)) return reply(res, 507, this.fullText());
+            // The storage service's own refusal (it keeps 2 GiB free on /var/opt) says how much is free.
+            if (upload.storage && /Not enough free space/.test(error.message)) return reply(res, 507, error.message);
+            if (isFull(error)) return reply(res, 507, upload.storage ? 'The car refused more data for GameStation Game Storage (' +
+                error.message + '). Check the log.' : this.fullText());
             reply(res, 500, 'Cannot store the game: ' + error.message);
         };
         stream.on('error', failure);

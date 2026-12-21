@@ -1,7 +1,7 @@
 {
   "id": "mgu-gamestation-storage",
   "kind": "tool",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "GameStation Game Storage",
   "description": "Stores large GameStation games (Nintendo DS, PlayStation, Neo Geo CD, ...) outside the app's 120 MB disk quota",
   "mguHmi": ["ID7"],

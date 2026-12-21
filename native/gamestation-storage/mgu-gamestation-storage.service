@@ -6,17 +6,26 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-# The games folder belongs to nobody (no disk quota) and the app group 12202 (tm_oap_app), which may read it.
-ExecStartPre=+/bin/sh -c 'mkdir -p /var/opt/mgu-gamestation-games/roms && chown nobody:12202 /var/opt/mgu-gamestation-games /var/opt/mgu-gamestation-games/roms && chmod 2750 /var/opt/mgu-gamestation-games /var/opt/mgu-gamestation-games/roms'
+# The car sets a disk quota for every user on /var/opt: about 120 MB for an OAP app, 400 MB for nobody
+# (0.1.0 ran as nobody and stopped at 400 MB). Only root has none, so the service runs as root, but without
+# any capability, unable to gain privileges, and able to write only to its games folder. Group 12202
+# (tm_oap_app), which has no group quota, owns the games and the socket so that the app can read them.
+ExecStartPre=+/bin/sh -c 'mkdir -p /var/opt/mgu-gamestation-games/roms && chown -R root:12202 /var/opt/mgu-gamestation-games && chmod 2750 /var/opt/mgu-gamestation-games /var/opt/mgu-gamestation-games/roms'
 ExecStart=/usr/bin/node /var/opt/mgu-gamestation-storage/current/server.js
-User=nobody
+User=root
 Group=12202
 UMask=0027
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/opt/mgu-gamestation-games
+ProtectHome=yes
+PrivateTmp=yes
 RuntimeDirectory=mgu-gamestation-storage
 RuntimeDirectoryMode=0750
 Restart=on-failure
 RestartSec=3
-NoNewPrivileges=yes
 
 [Install]
 WantedBy=multi-user.target

@@ -63,8 +63,11 @@ async function main() {
     const unit = fs.readFileSync(path.join(dir, 'mgu-gamestation-storage.service'), 'utf8');
     assert.strictEqual(component.id, 'mgu-gamestation-storage');
     assert.ok(component.files.some(f => f.path === 'server.js') && component.units[0].name === 'mgu-gamestation-storage.service');
-    assert.ok(/^User=nobody$/m.test(unit) && /^Group=12202$/m.test(unit) && /^UMask=0027$/m.test(unit), 'nobody (no quota), app group');
-    assert.ok(/^ExecStartPre=\+\/bin\/sh -c '.*chown nobody:12202 \/var\/opt\/mgu-gamestation-games .*chmod 2750/m.test(unit), 'folder prepared as root');
+    // 0.1.1: every user but root has a quota on /var/opt (nobody: 400 MB), so root, but without any capability.
+    assert.ok(/^User=root$/m.test(unit) && /^Group=12202$/m.test(unit) && /^UMask=0027$/m.test(unit), 'root (no quota), app group');
+    assert.ok(/^CapabilityBoundingSet=$/m.test(unit) && /^NoNewPrivileges=yes$/m.test(unit) && /^ProtectSystem=strict$/m.test(unit) &&
+        /^ReadWritePaths=\/var\/opt\/mgu-gamestation-games$/m.test(unit), 'no capabilities, writes only to its folder');
+    assert.ok(/^ExecStartPre=\+\/bin\/sh -c '.*chown -R root:12202 \/var\/opt\/mgu-gamestation-games .*chmod 2750/m.test(unit), 'folder prepared before the start');
     assert.ok(/^ExecStart=\/usr\/bin\/node \/var\/opt\/mgu-gamestation-storage\/current\/server\.js$/m.test(unit));
     const repo = JSON.parse(fs.readFileSync(path.join(__dirname, '../mgu-repo.json'), 'utf8'));
     const text = JSON.stringify(repo);

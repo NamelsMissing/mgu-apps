@@ -114,6 +114,7 @@ class StorageClient {
 function errorOf(v) {
     const e = new Error(String(v.error || 'GameStation storage service error'));
     if (v.code) e.code = v.code;
+    if (typeof v.errno === 'number') e.errno = v.errno;
     return e;
 }
 

@@ -1,9 +1,10 @@
 'use strict';
 // mgu-gamestation-storage: keeps GameStation's large games outside the app's disk quota.
 // The car gives every OAP app a fixed quota on /var/opt (about 120 MiB for GameStation), too small for a DS,
-// PlayStation or Neo Geo CD game. This service runs as nobody (no quota) with the app group 12202 and writes
-// the games on the app's behalf to ROOT/roms/<console>/<file> (folders 2750, files 0640: the app reads them,
-// only the service writes). Node 8, no dependencies.
+// PlayStation or Neo Geo CD game. Every other user has a quota too (nobody: 400 MB), only root has none, so
+// this service runs as root without capabilities (see the unit) with the app group 12202, which has no group
+// quota, and writes the games on the app's behalf to ROOT/roms/<console>/<file> (folders 2750, files 0640: the
+// app reads them, only the service writes). Node 8, no dependencies.
 //
 // Protocol on the Unix socket (0660, app group), one request per connection, JSON lines:
 //   {"op":"put","kind":"nds","name":"Game.nds","size":N,"replace":false} then exactly N raw bytes
@@ -18,7 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const {execFile} = require('child_process');
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const SOCKET = process.env.MGU_GAMESTATION_STORAGE_SOCKET || '/run/mgu-gamestation-storage/store.sock';
 const ROOT = process.env.MGU_GAMESTATION_STORAGE_ROOT || '/var/opt/mgu-gamestation-games';
 const MAX_FILE = 1024 * 1024 * 1024;          // the largest GameStation game is 800 MiB (CD images)
@@ -63,7 +64,7 @@ function serve(options) {
     const server = net.createServer({allowHalfOpen: false}, client => {
         let header = '', request = null, upload = null, closed = false;
         const send = value => { if (!client.destroyed) client.write(JSON.stringify(value) + '\n'); };
-        const refuse = e => { send({error: e.message, code: e.code || 'EIO'}); client.end(); };
+        const refuse = e => { send({error: e.message, code: e.code || 'EIO', errno: typeof e.errno === 'number' ? e.errno : undefined}); client.end(); };
         const drop = () => {
             if (!upload) return;
             const u = upload; upload = null;
