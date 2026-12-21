@@ -20,6 +20,9 @@ const HOLD_MS = 10000;
 const IDLE_EXIT = /PCM input (timed out|idle)/;
 // SmartX can take a few seconds to open and negotiate (the car answers through its audio daemon).
 const PROBE_MS = 5000, OPEN_MS = 6000;
+// How often a connected route is looked at, for the diagnostics only (0.18.1): what the car does with it
+// afterwards never ends the stream (audio_route.js observe()).
+const OBSERVE_MS = 5000;
 const HELPER = '/var/opt/mgu-gamestation-audio/current/mgu-gamestation-audio';
 const MAX_PENDING = RATE * 4 / 25;
 // Game sound for a paired phone (Settings > Game Audio Output > Paired phone only): 24 kHz stereo S16_LE
@@ -137,6 +140,8 @@ class AudioOutput {
         this.routeJob = null;
         this.generation = 0;
         this.retryAt = this.checkAt = this.failures = 0;
+        this.recheck = false;
+        this.routeState = '';
         this.received = this.queued = this.blocks = this.inputRate = this.written = 0;
         this.opened = false;
         this.readyTimer = null;
@@ -166,6 +171,7 @@ class AudioOutput {
             if (this.active && !this.holding()) this.stop();
             return;
         }
+        const resumed = this.active && this.holdUntil !== 0;
         this.holdUntil = 0;
         if (!this.active) {
             this.active = true;
@@ -173,8 +179,16 @@ class AudioOutput {
             this.device = this.mode === 'legacy' ? this.readDevice() : '';
             this.resetCounters();
             this.failed = false;
+            this.recheck = false;
             this.retryAt = this.checkAt = this.failures = 0;
             this.error = this.mode === 'legacy' && !this.device ? 'No explicit ALSA device configured' : '';
+        } else if (resumed && this.router && this.mode === 'auto') {
+            // Resumed within HOLD_MS (0.18.0 kept a blocked state then, only a pause of over 10 s cleared it):
+            // a failed connect is tried again at once, and a route the driver switched away is taken back.
+            this.router.taken = false;
+            this.failed = false;
+            this.retryAt = this.failures = 0;
+            this.recheck = !!this.device;
         }
         if (this.router && this.mode === 'legacy' && this.failed && this.failures < MAX_ATTEMPTS && this.now() >= this.retryAt) this.failed = false;
         if (this.router) this.service();
@@ -207,7 +221,9 @@ class AudioOutput {
     }
     service() {
         if (this.holdUntil && !this.holding() && this.active) { this.stop(); return; }
-        if (this.routeJob || this.closing || this.failures >= MAX_ATTEMPTS) return;
+        // No attempt limit (0.18.0 gave up after MAX_ATTEMPTS until the next play interval): the backoff of
+        // failLater() keeps trying every 15 s at most, as Video Hub does.
+        if (this.routeJob || this.closing) return;
         const generation = this.generation;
         const valid = () => this.active && this.generation === generation;
         if (!this.active || this.mode !== 'auto' || this.usingPhone()) {
@@ -215,22 +231,51 @@ class AudioOutput {
             return;
         }
         if (this.now() < this.retryAt || this.router.uncertain) return;
-        if (this.device && this.now() < this.checkAt) return;
+        if (this.device && !this.recheck && this.now() < this.checkAt) return;
         this.runJob(async () => {
             if (this.device) {
-                if (!await this.router.check()) throw new Error('BMW GameStation audio connection lost');
-            } else {
-                if (this.router.owner) await this.router.release();
-                if (!valid()) return;
-                const device = await this.router.acquire(valid, this.probe);
-                if (!valid() || !device) return;
-                this.device = device;
-                this.failed = false;
-                this.error = '';
-                this.onState('BMW GameStation route connected');
+                const recheck = this.recheck;
+                this.recheck = false;
+                const seen = await this.observe();
+                // Resumed after a pause while the driver had switched to radio or CarPlay: take the speakers back.
+                if (!recheck || !seen || seen.sourceLive || !valid()) return;
+                this.device = '';
+                this.closeChild();
+                this.onState('BMW route: taking the car speakers back after the pause');
+            } else if (this.router.owner) {
+                // The helper ended (or failed) on a route that is still ours: start it again there, as Video Hub
+                // does, instead of a new connect that pauses and resumes the car's music once more.
+                const seen = await this.observe();
+                if (seen && seen.own && valid()) {
+                    this.device = this.router.info.device;
+                    this.failed = false;
+                    this.checkAt = this.now() + OBSERVE_MS;
+                    return;
+                }
             }
-            this.checkAt = this.now() + 1500;
+            if (this.router.owner) await this.router.release();
+            if (!valid()) return;
+            const device = await this.router.acquire(valid, this.probe);
+            if (!valid() || !device) return;
+            this.device = device;
+            this.failed = false;
+            this.error = '';
+            this.routeState = this.router.info.state;
+            this.onState('BMW GameStation route connected');
+            this.checkAt = this.now() + OBSERVE_MS;
         });
+    }
+    /** router.observe() for the log: a change of state is reported once, an AudioManager error never ends the stream. */
+    async observe() {
+        let seen = null, state;
+        try {
+            seen = await this.router.observe();
+            state = seen.state;
+        } catch (e) { state = 'not readable (' + e.message + ')'; }
+        if (state !== this.routeState) this.onState('BMW route: ' + state);
+        this.routeState = state;
+        this.checkAt = this.now() + OBSERVE_MS;
+        return seen;
     }
     runJob(work) {
         this.routeJob = Promise.resolve().then(work).catch(e => {
@@ -308,13 +353,9 @@ class AudioOutput {
     fail(child, message, closed) {
         if (this.child !== child) return;
         this.failLater(message);
-        if (this.mode === 'auto') {
-            this.device = '';
-            this.releaseAfterJob = true;
-        }
+        // The route stays ours (0.18.0 disconnected it): service() starts the helper again on it after the backoff.
+        if (this.mode === 'auto') this.device = '';
         this.closeChild(closed);
-        if (this.mode === 'auto' && !this.routeJob) this.runJob(() => {});
-
     }
     write(block) {
         if (!block || !this.active) return false;
@@ -347,11 +388,7 @@ class AudioOutput {
             if (this.child) this.fail(this.child, e.message);
             else {
                 this.failLater(e.message);
-                if (this.mode === 'auto') {
-                    this.device = '';
-                    this.releaseAfterJob = true;
-                    if (!this.routeJob) this.runJob(() => {});
-                }
+                if (this.mode === 'auto') this.device = '';
             }
         }
     }
@@ -405,6 +442,7 @@ class AudioOutput {
     stop() {
         this.active = false;
         this.holdUntil = 0;
+        this.recheck = false;
         this.phoneConverter.reset();
         this.phoneCarry = Buffer.alloc(0);
         this.generation++;

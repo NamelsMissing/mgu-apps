@@ -1,10 +1,21 @@
-# Game Station 0.18.0
+# Game Station 0.18.1
 
 GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP runtime. The BMW screen renders the games. The app-menu icon uses 98 × 81 visible artwork centred in its 140 × 140 transparent canvas. Phones provide controls and ROM management over the car's local Wi-Fi. Bring your own legally obtained ROMs.
 
 ## Passenger play while moving
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
+
+## New in 0.18.1: car sound stays on once it is connected
+
+Seen in a car: CarPlay music paused, a source symbol showed at the top right for a moment and disappeared, no entertainment source was active, and nothing was heard. Video Hub, which uses the same CarLifeMedia route and the same PCM Output service, plays its sound in the same car. The difference was what GameStation did after the connect: it looked at AudioManager's connection list every 1.5 s and took any change for a lost route. When the car's HMI takes a freshly connected source over as its entertainment source (its own connection for it, or more links of the source), GameStation disconnected, marked CarLifeMedia unavailable again and, after four attempts, gave up until the next game. Now it works like Video Hub:
+
+- **A connected route stays up** whatever AudioManager lists afterwards. GameStation still looks at the list every 5 s, but only for **Diagnostics → Audio diagnostics** and the log (`BMW route: Connected (connection 77 of the car)` and the like).
+- **The helper starts again on the same route** when it ends or fails, instead of a new connect that pauses and resumes the car's music once more.
+- **No attempt limit**: a failed connect is tried again after 1, 2, 4, 8 and then every 15 s for as long as the game plays (0.18.0 stopped after four attempts).
+- **Pause and resume clear a stuck state**: resuming within the 10 s the route is held tries a failed connect again at once. If the driver picked radio or CarPlay while the game played, the game sound stays off until a pause and resume take the speakers back.
+
+Not yet confirmed in a car. After updating, end the game and start it again once (a resumed game keeps the old state). If it stays silent, **Diagnostics → Audio diagnostics** or the downloaded log (phone → Games → Download log) now shows the route state the car reports and whether the helper opened the device (`audio: ALSA device opened in … ms`).
 
 ## New in 0.18.0: eleven more consoles, BIOS files from the phone
 

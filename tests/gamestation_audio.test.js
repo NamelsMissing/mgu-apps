@@ -375,8 +375,9 @@ async function checkRoutedOutput() {
     children[0].emit('error', Error('ALSA temporarily unavailable'));
     await audio.routeJob;
     await new Promise(resolve => setImmediate(resolve));
-    assert.strictEqual(a.links.length, 0);
+    assert.strictEqual(a.links.length, 1, 'the route stays through a helper failure (0.18.0 disconnected it)');
     audio.setActive(true);
+    assert.strictEqual(audio.write(block), false);
     assert.strictEqual(children.length, 1, 'no process spawn loop');
     now += 2000;
     audio.setActive(true);
@@ -384,6 +385,7 @@ async function checkRoutedOutput() {
     audio.write(block);
     children[1].stdout.write(JSON.stringify(stats) + '\n');
     assert.strictEqual(audio.write(block), true);
+    assert.strictEqual(a.methods.filter(m => m === 'connect').length, 1, 'the helper starts again on the same route');
     // A pause holds the BMW connection; when nothing resumes it in HOLD_MS, service() lets it go.
     const links = a.links.length;
     audio.hold();
@@ -413,6 +415,109 @@ async function checkRoutedOutput() {
     assert.strictEqual(audio.acceptsPcm(), false);
 }
 
+/** 0.18.1: what the car does with a connected route never ends the stream (as in Video Hub); a resume takes it back. */
+async function checkCarTakeover() {
+    let marked = false, nextId = 40, failProbe = false, probes = 0, now = 1000;
+    let links = [{mainConnectionID: 9, sourceID: 44, sinkID: 1024, connectionState: 'CS_CONNECTED'}];   // CarPlay music
+    const methods = [], states = [], children = [];
+    const yes = {availability: 'A_AVAILABLE'};
+    const signals = {
+        proxy: async iface => ({iface}),
+        async call(p, method, args) {
+            methods.push(method);
+            if (method === 'hookSourceAvailablityStatusChange') { marked = args.availability.availability === 'A_AVAILABLE'; return {}; }
+            if (method === 'getListMainSources') return {amError: 0, listMainSources: [
+                {sourceID: 287, name: 'CarLifeMedia', availability: marked ? yes : {availability: 'A_UNAVAILABLE'}},
+                {sourceID: 44, name: 'CarPlayMedia', availability: yes}]};
+            if (method === 'getListMainSinks') return {amError: 0, listMainSinks: [{sinkID: 1024, name: 'MediaSink_Front', availability: yes}]};
+            if (method === 'getListMainConnections') return {amError: 0, listConnections: links.slice()};
+            if (method === 'connect') {
+                assert.ok(marked);
+                links = links.filter(c => c.sinkID !== args.sinkID);         // the speakers change source
+                links.push({mainConnectionID: ++nextId, sourceID: args.sourceID, sinkID: args.sinkID, connectionState: 'CS_CONNECTED'});
+                return {amError: 'E_OK', mainConnectionID: nextId};
+            }
+            assert.strictEqual(method, 'disconnect');
+            links = links.filter(c => c.mainConnectionID !== args.mainConnectionID);
+            return {amError: 'E_OK'};
+        },
+    };
+    const route = new AudioRoute(signals, {wait: async () => {}});
+    const audio = new AudioOutput('/tmp', {router: route, now: () => now, onState: s => states.push(s),
+        probe: async () => { probes++; if (failProbe) throw Error('ALSA endpoint: probe timed out'); },
+        spawn(_, args) {
+            assert.deepStrictEqual(args, [CARLIFE_DEVICE]);
+            const child = new EventEmitter();
+            child.stdin = new PassThrough();
+            child.stderr = new PassThrough();
+            child.stdout = new PassThrough();
+            child.stdin.resume();
+            child.kill = () => { child.killed = true; setImmediate(() => child.emit('close', 0)); };
+            children.push(child);
+            return child;
+        }});
+    const block = {rate: 48000, left: new Float32Array(800).fill(0.2)};
+    const stats = JSON.stringify({bufferFrames: 3072, periodFrames: 768, pendingFrames: 0, underruns: 0, droppedFrames: 0, writtenFrames: 0}) + '\n';
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const tick = async ms => { now += ms; audio.setActive(true); await audio.routeJob; await settle(); };
+    const connects = () => methods.filter(m => m === 'connect').length;
+    audio.configure(true, 30);
+    await tick(0);
+    audio.write(block);
+    children[0].stdout.write(stats);
+    assert.strictEqual(audio.write(block), true);
+    // The car's HMI takes the source over: our connection replaced by its own, and a second link of the source.
+    links = links.filter(c => c.sourceID !== 287).concat(
+        {mainConnectionID: 77, sourceID: 287, sinkID: 1024, connectionState: 'CS_CONNECTED'},
+        {mainConnectionID: 78, sourceID: 287, sinkID: 2048, connectionState: 'CS_CONNECTED'});
+    for (let i = 0; i < 4; i++) await tick(6000);
+    assert.strictEqual(audio.write(block), true, 'the stream stays when the car takes the route over');
+    assert.ok(!children[0].killed && marked, 'no teardown, CarLifeMedia stays available');
+    assert.ok(!methods.includes('disconnect'));
+    assert.ok(/of the car/.test(audio.diagnostics().route.state), audio.diagnostics().route.state);
+    assert.strictEqual(states.filter(s => /^BMW route: Connected \(connection 77 of the car\)$/.test(s)).length, 1, states.join(' | '));
+    // The driver picks CarPlay: no link of the source left. The stream stays (silent) while the game plays ...
+    links = [{mainConnectionID: 90, sourceID: 44, sinkID: 1024, connectionState: 'CS_CONNECTED'}];
+    await tick(6000);
+    assert.strictEqual(audio.write(block), true);
+    assert.strictEqual(connects(), 1, 'no take-back while the game plays');
+    // ... and a short pause and resume take the speakers back.
+    audio.hold();
+    audio.setActive(false);
+    await tick(3000);
+    assert.strictEqual(connects(), 2, 'taken back on resume');
+    assert.ok(children[0].killed);
+    assert.ok(links.some(c => c.sourceID === 287 && c.sinkID === 1024));
+    audio.write(block);
+    children[1].stdout.write(stats);
+    assert.strictEqual(audio.write(block), true);
+    // A resume with the source still routed keeps stream and route.
+    audio.hold();
+    audio.setActive(false);
+    await tick(2000);
+    assert.strictEqual(connects(), 2);
+    assert.ok(!children[1].killed && audio.write(block));
+    await audio.stop();
+    await settle();
+    assert.ok(!marked && !links.some(c => c.sourceID === 287), 'released and unavailable again');
+    // Failed connects are tried again without a limit (0.18.0 stopped after four) ...
+    failProbe = true;
+    for (let i = 0; i < 7; i++) await tick(16000);
+    assert.strictEqual(probes, 9, 'every backoff brings another attempt');
+    assert.ok(!audio.acceptsPcm());
+    // ... and a resume within HOLD_MS tries again at once instead of after the backoff.
+    audio.hold();
+    audio.setActive(false);
+    await tick(500);
+    assert.strictEqual(probes, 10);
+    failProbe = false;
+    await tick(16000);
+    assert.ok(audio.acceptsPcm(), 'connected once the endpoint answers');
+    await audio.stop();
+    await settle();
+    assert.ok(!marked);
+    console.log('ok: the car takes the route over: stream stays; CarPlay picked: taken back on resume; endless retries');
+}
 async function checkNative() {
     if (process.env.GAMESTATION_NATIVE_AUDIO !== '1') return;
     const command = path.join(__dirname, '../native/gamestation-audio/mgu-gamestation-audio');
@@ -555,6 +660,6 @@ function checkPhoneServer() {
 checkPcm();
 checkOutput();
 checkPhoneServer();
-checkPhone().then(checkSource).then(checkRouting).then(checkCarLife).then(checkRoutedOutput).then(checkNative).then(
+checkPhone().then(checkSource).then(checkRouting).then(checkCarLife).then(checkRoutedOutput).then(checkCarTakeover).then(checkNative).then(
     () => console.log('ok: PCM resampling, mono/stereo, volume, pause, errors, bounded output and owned route lifecycle'),
     error => { console.error(error); process.exitCode = 1; });

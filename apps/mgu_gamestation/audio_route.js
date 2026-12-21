@@ -178,6 +178,27 @@ class AudioRoute {
         }
         return !!own && connected(own);
     }
+    /**
+     * What AudioManager lists for the source now, for the diagnostics; never throws over what the car did with
+     * the route. From 0.18.1 a connected stream stays up whatever is listed afterwards, as in Video Hub, which
+     * never looks again once it plays. 0.14.0 to 0.18.0 checked every 1.5 s and read a changed list as a lost
+     * route: when the car's HMI takes a freshly connected source over as its entertainment source (its own
+     * links for it, ours replaced), GameStation disconnected and marked CarLifeMedia unavailable again. The
+     * symbol showed for a moment, CarPlay stayed paused, nothing was heard.
+     * sourceLive: some live link of the source remains (ours or the car's); false once the driver picked radio
+     * or CarPlay, then a resume after a pause takes the speakers back.
+     */
+    async observe() {
+        const links = await this.links();
+        const own = links.find(c => this.matches(c) && live(c));
+        const car = links.filter(c => live(c) && !this.matches(c) && c.sourceID === this.info.sourceID);
+        const routed = own || car.find(c => c.sinkID === this.info.sinkID);
+        let state = !routed ? (car.length ? 'Source routed elsewhere by the car' : 'Switched to another source') :
+            (connected(routed) ? 'Connected' : 'Connecting') + (routed === own ? '' : ' (connection ' + linkId(routed) + ' of the car)');
+        if (car.length && routed === own) state += ' (+' + car.length + ' link' + (car.length > 1 ? 's' : '') + ' of the car)';
+        this.info.state = state;
+        return {own: !!own && connected(own), sourceLive: !!own || car.length > 0, state};
+    }
     async release() {
         if (!this.owner) return this.unadvertise();
         this.info.state = 'Releasing';
