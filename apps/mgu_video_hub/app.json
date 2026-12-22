@@ -2,7 +2,7 @@
   "id": "mgu_video_hub",
   "title": "MGU Video Hub",
   "description": "Play local videos and YouTube links, with optional central display playback while driving and parked mirroring to the instrument cluster and head-up display. Extra playback tools may be required.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "mguInternet": true,
   "vendor": "G21 Offline Lab",
   "loggingId": "OVH1",
@@ -12,6 +12,10 @@
   "maxDiskUsage": 1073741824,
   "signals": {
     "de.bmw.infotainment.vehicle.Vehicle2": {"statusCarSpeed2": "rs"},
+    "de.bmw.infotainment.controlelements.SteeringWheelPushButton": {"statusSearchSwitch1": "rs",
+      "_optional": "Previous / next video with the steering wheel's track buttons"},
+    "de.bmw.infotainment.controlelements.CenterStack": {"statusPushButtonSkip": "rs",
+      "_optional": "Previous / next video with the track buttons on the centre console"},
     "org.genivi.am.commandinterface.CommandControl": {
       "_instances": "1",
       "_optional": "Video sound on the car speakers (CarLifeMedia, as GameStation)",
@@ -58,6 +62,8 @@
       "options":[["off","Off - video only"],["car","Car speakers (recommended)"],["alsa","ALSA - requires aplay"]]},
     {"key":"drivingPlayback", "label":"Central display playback while driving", "type":"choice", "default":"off",
       "options":[["off","Off (parked only)"],["on","On (central display only)"]]},
+    {"key":"afterEnd", "label":"When a video ends", "type":"choice", "default":"stop",
+      "options":[["stop","Stop"],["repeat","Repeat the video"],["next","Play the next video (autoplay)"]]},
     {"key":"background", "label":"In the background (another app in front)", "type":"choice", "default":"sound",
       "options":[["sound","Keep playing (sound; picture on cluster / HUD)"],["stop","Stop playback"]]},
     {"key":"driveAudio", "label":"When playback must stop while driving", "type":"choice", "default":"sound",

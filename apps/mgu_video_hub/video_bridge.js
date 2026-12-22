@@ -739,6 +739,18 @@ class VideoBridge {
         this.event('INFO', 'playback.sound_only', 'audio=' + audio + ' at=' + Math.round(this.position) + 's');
         return true;
     }
+    /**
+     * Sound only from the start, for a local file (the next video while driving or in the background):
+     * no picture decoder first. A YouTube link must be looked up: start() it instead.
+     */
+    playSoundOnly(source, seconds, audio) {
+        if (!source || source.type === 'youtube' || !source.path) return false;
+        this.stop();
+        this.source = source; this.input = source.path; this.duration = null;
+        if (!this.startAudioOnly(seconds, audio)) return false;
+        if (this.ffmpeg) this._localDuration(source.path, this.generation);
+        return true;
+    }
     /** Sound only came to an end: the file's end, or a stream that broke off (Play goes on from the position). */
     _audioOnlyEnded(code) {
         this._halt();

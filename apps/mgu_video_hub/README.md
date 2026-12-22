@@ -1,7 +1,16 @@
-# MGU Video Hub 0.5.0 (experimental)
+# MGU Video Hub 0.6.0 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.6.0
+
+Asked for in issue #29.
+
+- **Previous / next.** The player (window and full screen) has previous and next buttons beside -15 / +15 s once the video's list holds a second video. The list is the one the video came from: *Library* (uploads and USB) or *YouTube*. Next after the last video goes to the first. Previous more than 3 s into a video starts it again, as in the car's own media player.
+- **The steering wheel's track buttons.** The left / right track buttons on the multifunction steering wheel (and those on the centre console) work as previous / next while a video plays or the player is open (SOME/IP `SteeringWheelPushButton.statusSearchSwitch1`, `CenterStack.statusPushButtonSkip`; a held button counts once). The car's own audio source sees the same press, so the radio or another source may skip as well.
+- **Repeat and autoplay.** *Settings > When a video ends*: *Stop* (as before), *Repeat the video* or *Play the next video (autoplay)*; autoplay stops after the last video of the list. The button between *Full screen* and *Back to list* switches the same setting (*Repeat off*, *Repeat video*, *Autoplay next*).
+- Driving or in the background with the sound only, previous / next, repeat and autoplay go on with the sound of the next video (a local file without starting its picture first).
 
 ## What changed in 0.5.0
 
@@ -294,7 +303,8 @@ A/V offset after a pause need a check in the car.
   exposes a listening port on the car's Wi-Fi interfaces.
 - **Player**: video over mgu-render's protocol v4 (I420 frames in a 3-slot
   `/dev/shm/mgu-video-*` ring, 15 frames per second, paced by the app);
-  pause/resume, 15-second seek, play again, stop. Touch targets and iDrive
+  pause/resume, 15-second seek, play again, stop, previous / next (also with the
+  steering wheel's track buttons), repeat and autoplay. Touch targets and iDrive
   navigation are provided by the shared MGU kit.
 - **Diagnostics / Logs**: open **Connection → Logs**
   to view the latest events and scan a QR code that downloads a JSON report

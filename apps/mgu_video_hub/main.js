@@ -24,12 +24,16 @@ const { makeUi, clock, megabytes, PAGE, PAGE_SIZE, W, H } = require('./ui');
 const NOTICE_MS = {info:6000, warn:8000, error:10000};
 const CONTROLS_MS = 5000;             // full screen: the controls go this long after the last touch or press
 const HOUSEKEEPING_MS = 500;          // safety, mirror and background checks also while the screen is hidden
+const RESTART_S = 3;                  // Previous after this far into a video starts it again (as a car's media player)
+const KEY_GAP_MS = 350;               // a track button's press counts once (the car repeats the value)
+const END_MODES = ['stop', 'repeat', 'next'];
+const END_LABEL = {stop:'Repeat off', repeat:'Repeat video', next:'Autoplay next'};
 
 mgu.run({
     async start(ctx) {
         const log = ctx.log;
         const ui = makeUi(G, kitCanvas);
-        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.5.0');
+        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.6.0');
         const record = (level, event, detail) => diagnostics.add(level, event, detail);
         const guard = new ParkedGuard();
         const links = new LinkStore(ctx.dataDir);
@@ -278,12 +282,117 @@ mgu.run({
             syncPicture();
             say('Brightness: ' + {original:'original picture', auto:'automatic (dark scenes lifted)', manual:'manual'}[ctx.settings.get('brightness')] + '.');
         }
+        const sourceOf = item => item.type === 'youtube' ? {type:'youtube', id:item.id, name:item.title, kind:'youtube'} :
+            {type:'local', id:item.id, path:item.path, name:item.title, kind:item.source === 'USB' ? 'USB' : 'Library'};
         function play(item) {
             if (!item) { say('Choose a video in Library or YouTube.'); return; }
             route.taken = false;
-            begin(item.type === 'youtube' ? {type:'youtube', id:item.id, name:item.title, kind:'youtube'} :
-                {type:'local', id:item.id, path:item.path, name:item.title, kind:item.source === 'USB' ? 'USB' : 'Library'}, 0);
+            begin(sourceOf(item), 0);
         }
+        /* ---------------- previous / next, repeat and autoplay (issue #29) ---------------- */
+        /** The list the current video belongs to: Library (uploads and USB) or YouTube. */
+        function playlist() {
+            if (!current) return [];
+            if (current.type === 'youtube') return entries(PAGE.YOUTUBE);
+            rescan();
+            return entries(PAGE.LIBRARY);
+        }
+        /** How many videos the current one's list has (no rescan: drawn every frame). */
+        const playlistSize = () => !current ? 0 : entries(current.type === 'youtube' ? PAGE.YOUTUBE : PAGE.LIBRARY).length;
+        /** The video step places away from the current one in its list; wrap: past the end comes the start. */
+        function neighbour(step, wrap) {
+            const list = playlist();
+            if (!list.length) return null;
+            const i = list.findIndex(e => e.id === current.id);
+            let j = i < 0 ? (step > 0 ? 0 : list.length - 1) : i + step;
+            if (j < 0 || j >= list.length) {
+                if (!wrap) return null;
+                j = (j % list.length + list.length) % list.length;
+            }
+            return list[j].id === current.id ? null : list[j];
+        }
+        /**
+         * Another video (or the same again) the way the current one plays: with the picture where it may be
+         * shown, else as sound only (driving, another app in front) where the sound may go on.
+         */
+        function switchTo(source, seconds) {
+            route.taken = false;
+            if (front && playbackAllowed() && gpuReady()) return begin(source, seconds);
+            const audio = audioMode();
+            const sound = audio !== 'off' && (front ? ctx.settings.get('driveAudio') !== 'stop' : keepInBackground());
+            if (!sound) { const why = blocked(); stop(); say(why ? why.text : guard.hint(), 'warn'); return false; }
+            current = source; lastVideoBind = 0;
+            const mirrored = ['cluster', 'hud', 'both'].indexOf(ctx.settings.get('mirror')) >= 0;
+            record('INFO', 'playback.request', 'source=' + source.type + ' sound only' + (source.type === 'youtube' ? ' videoId=' + source.id : ''));
+            if (source.type === 'local' && (front || !(guard.allowed() && mirrored))) {
+                if (video.playSoundOnly(source, seconds, audio)) { pictureBack = !front; return true; }
+                stop(); return false;
+            }
+            // a YouTube link is looked up first; the checks before every frame make it sound only (halt,
+            // background) before anything is shown, or keep its picture for the cluster / HUD (parked)
+            video.frameRate = ctx.settings.get('frameRate') === '15' ? '15' : 'auto';
+            video.start(source, seconds, decodeWidth(), audio);
+            return true;
+        }
+        /** Previous (-1) / next (+1). Previous a few seconds into a video starts it again. */
+        function skip(step) {
+            if (!current) { say('Choose a video in Library or YouTube.'); return; }
+            if (step < 0 && (video.playing || video.ended) && video.position > RESTART_S) {
+                record('INFO', 'playback.skip', 'restart');
+                switchTo(current, 0); return;
+            }
+            const item = neighbour(step, true);
+            if (!item) { say('There is no other video in this list.'); return; }
+            record('INFO', 'playback.skip', step > 0 ? 'next' : 'previous');
+            switchTo(sourceOf(item), 0);
+        }
+        function endMode() {
+            const mode = ctx.settings.get('afterEnd');
+            return END_MODES.indexOf(mode) >= 0 ? mode : 'stop';
+        }
+        function cycleEnd() {
+            touched();
+            const next = END_MODES[(END_MODES.indexOf(endMode()) + 1) % END_MODES.length];
+            ctx.settings.set('afterEnd', next);
+            say({stop:'When the video ends, playback stops.', repeat:'When the video ends, it starts again.',
+                next:'When the video ends, the next one in the list plays.'}[next]);
+            record('INFO', 'player.after_end', next);
+        }
+        /** A video played to its end: Settings > When a video ends (once per end). */
+        let endSeen = -1;
+        function atEnd() {
+            if (!video.ended || video.playing || !current) return;
+            if (endSeen === video.generation) return;
+            endSeen = video.generation;
+            const mode = endMode();
+            if (mode === 'repeat') { record('INFO', 'playback.repeat', ''); switchTo(current, 0); return; }
+            if (mode !== 'next') return;
+            const item = neighbour(1, false);
+            if (!item) { record('INFO', 'playback.autoplay_done', 'last video of the list'); return; }
+            record('INFO', 'playback.autoplay', 'next');
+            switchTo(sourceOf(item), 0);
+        }
+        /**
+         * The track buttons on the steering wheel (and on the centre console): previous / next while a video plays,
+         * or on the Player page. The car repeats the value while a button is held: a press counts once.
+         */
+        let lastKey = 0, keyHeld = false;
+        function trackButton(value) {
+            const dir = value === 1 ? -1 : value === 2 ? 1 : 0;
+            if (!dir) { keyHeld = false; return; }
+            if (keyHeld || Date.now() - lastKey < KEY_GAP_MS) return;
+            keyHeld = true; lastKey = Date.now();
+            if (!current || !(busy() || video.ended || (front && page === PAGE.PLAYER))) return;
+            record('INFO', 'player.track_button', dir > 0 ? 'next' : 'previous');
+            skip(dir);
+        }
+        const watchButton = (iface, field, member) => ctx.signals.watch(iface, '1', {
+            [field]: v => trackButton(v && typeof v === 'object' ? v[member] : v),
+        }, log).then(s => {
+            if (s && s.error) record('WARN', 'vehicle.track_buttons', iface.split('.').pop() + ': ' + s.error);
+        }).catch(e => record('WARN', 'vehicle.track_buttons', iface.split('.').pop() + ': ' + e.message));
+        watchButton('de.bmw.infotainment.controlelements.SteeringWheelPushButton', 'statusSearchSwitch1', 'operationPushButtonAudioAutomaticTuningSteeringWheel');
+        watchButton('de.bmw.infotainment.controlelements.CenterStack', 'statusPushButtonSkip', 'statusPushButtonSkip');
         function toggle() {
             // sound only: pause / resume while driving; parked, Play brings the picture back where the sound is
             if (video.audioOnly && (!playbackAllowed() || !gpuReady())) { video.pause(); return; }
@@ -327,6 +436,9 @@ mgu.run({
         }
         const actions = {
             play, toggle, seek, open, turn, recheck,
+            previous: () => { touched(); skip(-1); },
+            next: () => { touched(); skip(1); },
+            endMode: cycleEnd,
             full: () => setView(!fullView()),
             controls: touched,
             brighter: () => brightness(1),
@@ -465,6 +577,7 @@ mgu.run({
                     nearEnd:!!(video.duration && video.position + 15 >= video.duration - 1),
                     picture:gpuReady() && !video.audioOnly && video.fd !== null && video.frames > 0, warning:video.warning,
                     full:fullView(), controls:Date.now() < controlsUntil || !video.playing || video.paused,
+                    list:playlistSize(), afterEnd:END_LABEL[endMode()], repeat:endMode() !== 'stop',
                     brightness:picture.label(), brightnessMode:picture.mode,
                     fps:video.playing && !video.audioOnly && video.fps ? Math.round(video.fps) : 0,
                     screens:[{name:'CID', state:gpuReady() ? 'ok' : 'bad'}].concat(mirror.rows().filter(r => r.on)
@@ -532,6 +645,7 @@ mgu.run({
             if (!playbackAllowed()) halt(guard.hint(),
                 guard.fresh() ? 'safety.playback_stopped' : 'safety.signal_stale');
             if (!front && foreground()) front = true;
+            atEnd();
             if (!front) background(); else backInFront();
             // Cluster / HUD: only while a video plays (or is paused) on the Player page and the car is parked.
             mirror.configure(ctx.settings.get('mirror'));
