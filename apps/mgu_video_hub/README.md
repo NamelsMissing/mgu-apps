@@ -1,7 +1,13 @@
-# MGU Video Hub 0.6.1 (experimental)
+# MGU Video Hub 0.6.2 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.6.2
+
+- **Fewer short hangs of picture and sound.** Only 3 decoded frames (about 0.1 s) waited between ffmpeg and the screen. Any short hold-up of the decoder (the MGU busy elsewhere, a slow read from the stick, a stream that is late) emptied that queue: the picture waited, and the sound was held with it so that it stays in sync, a split-second hang of both. Now about 0.8 s of frames wait (at most 24 frames, 19 MB at 960 x 540). At the start and after a stall the picture goes on once 0.3 s of frames are there again (at most 1.5 s later), not with the very next frame, which used to stall again at once. On the host, with the decoder held for 300 ms every 1.5 s: 0 stalls at a steady 25 fps (0.6.1: 4 stalls, and then the fallback to 15 fps).
+- The diagnostic log is written in the background; a synchronous write to the flash every 30 s (with the memory line) could hold up the app for a moment.
+- The memory line in the log also shows the queue (`queue=<frames>/<room>`), the stalls since the last line (`stalls=`) and the app's longest hold-up (`lag=<ms>ms/<count over 100 ms>`), so a hang left in the car can be told apart: decoder (stalls) or the app itself (lag).
 
 ## What changed in 0.6.1
 

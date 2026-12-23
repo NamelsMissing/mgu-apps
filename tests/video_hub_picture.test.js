@@ -78,7 +78,7 @@ async function frameRate(dir) {
         const rate = (p.frames - f0) / ((Date.now() - t0) / 1000);
         assert.ok(Math.abs(rate - want) < 3, mode + ': about ' + want + ' frames a second, got ' + rate.toFixed(1));
         assert.ok(Math.abs(p.position - (1 + p.frames / p.fps)) < 0.01, 'the position follows the rate');
-        assert.ok(p.frames >= 15 && buffers.size <= 7, p.frames + ' frames in ' + buffers.size + ' reused buffers');
+        assert.ok(p.frames >= 15 && buffers.size <= p.queueMax() + 4, p.frames + ' frames in ' + buffers.size + ' reused buffers');
         const queued = new Set(p.queue);
         p.pool.forEach(b2 => assert.ok(!queued.has(b2), 'a pooled buffer is never also queued'));
         if (mode === 'auto') assert.ok(events.some(e => /^decoder\.rate fps=23\.98/.test(e)), events.join('; '));
@@ -102,6 +102,33 @@ function framesWithoutGarbage() {
     b._onData(chunk(22));                     // completes the frame being filled
     b._onData(chunk(100));                    // a new frame: from the pool
     assert.strictEqual(b.queue[1], reused, 'the next frame is put together in a shown frame\'s buffer');
+    b._halt();
+}
+
+/** 0.6.2: about 0.8 s of frames may wait; at the start and after a stall the picture waits for 0.3 s of them. */
+function buffered() {
+    const b = new v.VideoBridge({ warn() {} }, { ffmpeg: '/x/ffmpeg', aplay: null, resolver: null, onEvent() {} });
+    b.fps = 0; assert.strictEqual(b.queueMax(), v.QUEUE_FRAMES, 'rate unknown: the old 3 frames');
+    b.fps = 25; assert.strictEqual(b.queueMax(), 20, '25 fps: 0.8 s');
+    b.fps = 30; assert.strictEqual(b.queueMax(), v.MAX_QUEUE_FRAMES, '30 fps: at most 24 frames');
+    b.fps = 15; assert.strictEqual(b.queueMax(), 12);
+    b.fps = 25; b.frameMs = 40; b.playing = true; b.frameSize = 10; b.child = null;
+    b.refillAt = Date.now();
+    for (let i = 0; i < 7; i++) b._onData(Buffer.alloc(10));
+    assert.strictEqual(b.timer, null, '7 of 8 frames (0.3 s at 25 fps): the picture still waits');
+    assert.ok(b.refillTimer, 'but not longer than REFILL_MS');
+    b._onData(Buffer.alloc(10));
+    assert.ok(b.timer !== null && !b.refillAt, '0.3 s there: the picture goes on');
+    // a stall: the queue ran dry while frames were shown
+    clearTimeout(b.timer); b.timer = null; b.queue = []; b.frames = 50;
+    b._tick();
+    assert.strictEqual(b.status, 'Buffering...');
+    assert.ok(b.refillAt > 0 && b.hitches === 1, 'counted, and waits for 0.3 s of frames again');
+    b._onData(Buffer.alloc(10));
+    assert.strictEqual(b.timer, null, 'one frame after a stall is not enough (it would stall again at once)');
+    b.refillAt = Date.now() - 2000;
+    b._schedule();
+    assert.ok(b.timer !== null, 'after REFILL_MS it goes on with what is there');
     b._halt();
 }
 
@@ -160,6 +187,7 @@ async function main() {
         brightness();
         await frameRate(dir);
         framesWithoutGarbage();
+        buffered();
         tooSlow();
         await clusterFrames();
     } finally {
