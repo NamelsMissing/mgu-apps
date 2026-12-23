@@ -1,6 +1,6 @@
 # MGU Apps for BMW iDrive 7
 
-Community-made apps for **BMW iDrive 7** head units (**MGU**). You install and update them through **[MGU Store](https://github.com/robertnisipeanu/mgu-store)** directly in the car.
+Apps for **BMW iDrive 7** head units (**MGU**). You install and update them through **[MGU Store](https://github.com/robertnisipeanu/mgu-store)** directly in the car.
 
 The apps are developed primarily for a BMW 3 Series Touring (G21). Some behavior has been verified in the vehicle; other features have only offline tests or still need an on-car check. Hardware and software differences between vehicles can affect the results.
 
@@ -75,7 +75,7 @@ Version numbers below are those in the **main** store catalog. **Stable** is the
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**Game Station**](apps/mgu_gamestation/README.md) | **0.19.1** | Stable | Offline retro emulators with optional passenger play with a console overview (console pictures, freely arranged order), GPU fullscreen incl. absolute whole-screen mode, direct native video with fallback and catch-up frame pacing, game audio on the car speakers (CarLifeMedia route, as Moonride; elastic queue with rate control) or a paired phone, native NES/SNES/Game Boy/Mega Drive/Master System/Game Gear, experimental PlayStation, Nintendo DS (melonDS), Nintendo 64 (software), SuperGrafx, PC Engine CD, Lynx, ColecoVision, Vectrex, Atari 5200/800, Pokémon mini, Neo Geo (AES/MVS, CD) and Mega-CD with BIOS upload from the phone, large games through the GameStation Game Storage tool, box art, optional cluster/HUD mirror, iDrive or phone controls including phone-paired Bluetooth gamepads. Individual cores, performance and audio routes may still need vehicle validation. |
-| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.6.0** | Experimental | Local videos and YouTube links with Store-installed FFmpeg and yt-dlp (integrated QuickJS-ng) at the video's own frame rate (up to 30 fps), full screen, previous / next (also with the steering wheel's track buttons), repeat and autoplay, picture brightness (original, automatic, manual), sound on the car speakers (CarLifeMedia via `mgu-gamestation-audio`), plays on in the background, sound only while driving (picture off), optional playback on the central display while driving, optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. |
+| [**Video Hub**](apps/mgu_video_hub/README.md) | **0.6.0** | Stable | Local videos and YouTube links with Store-installed FFmpeg and yt-dlp (integrated QuickJS-ng) at the video's own frame rate (up to 30 fps), full screen, previous / next (also with the steering wheel's track buttons), repeat and autoplay, picture brightness (original, automatic, manual), sound on the car speakers (CarLifeMedia via `mgu-gamestation-audio`), plays on in the background, sound only while driving (picture off), optional playback on the central display while driving, optionally mirrored to the instrument cluster and HUD while parked (needs cluster-render); web video needs internet. |
 
 ### Sound
 
@@ -134,10 +134,6 @@ These apps are **not** in the main MGU Store catalog. Add the linked repository 
 | [**Vehicle Data**](https://github.com/NamelsMissing/mgu-chatgpt-bridge/tree/main/apps/vehicle_data) | [BMW AI Bridge](https://github.com/NamelsMissing/mgu-chatgpt-bridge) | Autostarts on the MGU and reads mileage, CBS, service history, Check Control, tyre data, faults, DPF and trip telemetry. The Companion Agent sends those data to the [BMW AI Raspberry Pi server](https://github.com/NamelsMissing/mgu-chatgpt-bridge/blob/main/docs/PI-SERVER.md). |
 
 The BMW AI Pi dashboard runs on a separate Raspberry Pi. For dashboard pairing, install the [Tailscale background tool](https://github.com/IterioDev/car-apps) on the MGU. See the [complete BMW AI component and setup guide](https://github.com/NamelsMissing/mgu-chatgpt-bridge#mgu-apps-and-dependencies).
-
-For Blitzer Status, first update Custom Cluster to **0.6.11** or newer if you use it, then reinstall Blitzer Status from **beta** and replace the two iPhone Shortcut URLs with those shown by the app. Keep both repository sources in MGU Store for other apps and shared components.
-
-**Avoid an older duplicate:** The beta catalog also contains Heating Comfort **0.5.1**. Install Heating Comfort **0.6.5** from this **main** source rather than the older beta entry.
 
 ## Good to know
 
