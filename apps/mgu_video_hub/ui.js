@@ -125,6 +125,14 @@ function makeUi(G, colors) {
         cv.roundRect(cx - gap / 2 - bw, cy - r, bw, 2 * r, 2, c);
         cv.roundRect(cx + gap / 2, cy - r, bw, 2 * r, 2, c);
     }
+    /** Previous (dir -1: bar, then a triangle pointing left) / next (+1: triangle pointing right, then a bar). */
+    function skipGlyph(dir) {
+        return (cv, cx, cy, c) => {
+            const r = 10, tip = cx + dir * 5, back = cx - dir * 9;
+            cv.quad([[back, cy - r], [tip, cy], [tip, cy], [back, cy + r]], c);
+            cv.roundRect(dir > 0 ? cx + 6 : cx - 10, cy - r, 4, 2 * r, 1.5, c);
+        };
+    }
     /** A round control: icon(cv, cx, cy, colour) draws its glyph. */
     function roundButton(cv, t, cx, cy, r, icon, run, key, opts) {
         const o = opts || {}, S = t.sel || t.accent;
@@ -288,18 +296,23 @@ function makeUi(G, colors) {
         // transport: -15 s, play / pause, +15 s
         const cy = TOP + 322, mid = ix + iw / 2, idle = !p.playing;
         const seekText = s => (cv2, cx, cy2, c) => cv2.text(s, cx, cy2 + 8, 22, c, {align:'center', font:'bold'});
+        const single = !(p.list > 1);         // previous / next need a second video in the list
+        roundButton(cv, t, mid - 250, cy, 30, skipGlyph(-1), a.previous, 'PREV_VIDEO', {off:single});
         roundButton(cv, t, mid - 132, cy, 38, seekText('-15'), () => a.seek(-15), 'SEEK_BACK', {off:idle || p.busy});
         roundButton(cv, t, mid, cy, 48, (cv2, cx, cy2, c) => {
             if (p.playing && !p.paused && !p.showPicture) pauseGlyph(cv2, cx, cy2, 16, c); else playGlyph(cv2, cx + 4, cy2, 17, c);
         }, a.toggle, 'PLAY_PAUSE', {primary:true, off:p.busy || !m.allowed && !p.soundOnly});
         roundButton(cv, t, mid + 132, cy, 38, seekText('+15'), () => a.seek(15), 'SEEK_FORWARD', {off:idle || p.busy || p.nearEnd});
+        roundButton(cv, t, mid + 250, cy, 30, skipGlyph(1), a.next, 'NEXT_VIDEO', {off:single});
         if (p.ended && !p.playing) cv.text('PLAY AGAIN', mid, cy + 72, 14, t.dim, {align:'center', font:'bold', spacing:2});
         // brightness: - / + (manual level), the value in between switches Original / Auto / Manual
         brightnessControl(cv, t, p, a, ix + iw, TOP + 137, 36, null);
         cv.fillRect(ix, TOP + v.h - 72, iw, 1, withAlpha('#ffffff', 0.07));
-        button(cv, t, ix, TOP + v.h - 58, 150, 42, 'Stop', a.stop, 'STOP', {color:t.crit});
-        button(cv, t, ix + 170, TOP + v.h - 58, 220, 42, 'Full screen', a.full, 'FULL_SCREEN');
-        button(cv, t, ix + iw - 220, TOP + v.h - 58, 220, 42, 'Back to list', a.back, 'TO_LIST');
+        button(cv, t, ix, TOP + v.h - 58, 120, 42, 'Stop', a.stop, 'STOP', {color:t.crit});
+        button(cv, t, ix + 144, TOP + v.h - 58, 160, 42, 'Full screen', a.full, 'FULL_SCREEN');
+        // when the video ends: Repeat off / Repeat video / Autoplay next (Settings > When a video ends)
+        button(cv, t, ix + 328, TOP + v.h - 58, 180, 42, p.afterEnd || 'Repeat off', a.endMode, 'END_MODE', p.repeat ? {color:S} : {});
+        button(cv, t, ix + iw - 160, TOP + v.h - 58, 160, 42, 'Back to list', a.back, 'TO_LIST');
     }
     /**
      * [-] VALUE [+], right-aligned at x (its right edge), top y, h high. after: runs after each press (full
@@ -360,12 +373,16 @@ function makeUi(G, colors) {
         if (msg) label(cv, msg, AW / 2, py + 34, 17, m.notice && m.notice.level === 'info' ? withAlpha('#ffffff', 0.7) : t.warn, AW - 200, {align:'center'});
         const cy = AH - 62, mid = AW / 2, idle = !p.playing;
         const seekText = s2 => (cv2, cx, cy2, c) => cv2.text(s2, cx, cy2 + 8, 22, c, {align:'center', font:'bold'});
+        const single = !(p.list > 1);
+        roundButton(cv, t, mid - 215, cy, 30, skipGlyph(-1), keep(a.previous), 'PREV_VIDEO', {off:single});
         roundButton(cv, t, mid - 120, cy, 36, seekText('-15'), keep(() => a.seek(-15)), 'SEEK_BACK', {off:idle || p.busy});
         roundButton(cv, t, mid, cy, 44, (cv2, cx, cy2, c) => {
             if (p.playing && !p.paused) pauseGlyph(cv2, cx, cy2, 15, c); else playGlyph(cv2, cx + 4, cy2, 16, c);
         }, keep(a.toggle), 'PLAY_PAUSE', {primary:true, off:p.busy || !m.allowed && !p.soundOnly});
         roundButton(cv, t, mid + 120, cy, 36, seekText('+15'), keep(() => a.seek(15)), 'SEEK_FORWARD', {off:idle || p.busy || p.nearEnd});
-        brightnessControl(cv, t, p, a, mid - 190, cy - 21, 42, a.controls);
+        roundButton(cv, t, mid + 215, cy, 30, skipGlyph(1), keep(a.next), 'NEXT_VIDEO', {off:single});
+        brightnessControl(cv, t, p, a, mid - 265, cy - 21, 42, a.controls);
+        button(cv, t, AW - 40 - 240 - 16 - 190, cy - 21, 190, 42, p.afterEnd || 'Repeat off', keep(a.endMode), 'END_MODE', p.repeat ? {color:S} : {});
         button(cv, t, AW - 40 - 240, cy - 21, 240, 42, 'Exit full screen', a.full, 'EXIT_FULL');
         // anywhere above the controls: keeps them up
         cv.target(0, 0, AW, by - 30, a.controls, 'SHOW_CONTROLS', 0);

@@ -81,7 +81,8 @@ mgu.run({
         const windows = new W.WindowHeat({
             readIdentity: () => ctl.readIhkaIdentity(),
             readStatus: () => ctl.readIhkaStatus(),
-            press: key => ctl.pressIhkaKey(key),
+            press: (key, opts) => ctl.pressIhkaKey(key, opts),
+            release: key => ctl.releaseIhkaKey(key),
             record: (kind, message) => record(kind, message),
         });
         let firstUiAt = 0, uiOpenCount = 0, cancelGeneration = 0;
@@ -1238,7 +1239,7 @@ mgu.run({
                 text(cv, 'Rear window', 54, 409, 25, t.text);
                 text(cv, windowText('rear', c.rearWindowAuto, c.rearWindowMins), 693, 409, 24,
                     c.autoEnabled && c.rearWindowAuto ? t.accent : t.dim, { align: 'right' });
-                text(cv, 'Windscreen', 54, 449, 25, t.text);
+                text(cv, 'Windscreen defrost', 54, 449, 25, t.text);
                 text(cv, windowText('front', c.frontWindowAuto, c.frontWindowMins), 693, 449, 24,
                     c.autoEnabled && c.frontWindowAuto ? t.accent : t.dim, { align: 'right' });
                 if (cycle.testBypass)

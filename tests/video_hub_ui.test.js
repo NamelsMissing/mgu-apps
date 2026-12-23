@@ -17,7 +17,7 @@ const dump = process.env.VIDEO_HUB_UI_DUMP;
 const calls = [];
 const actions = {};
 ['play', 'toggle', 'seek', 'open', 'turn', 'recheck', 'rescan', 'stop', 'back', 'full', 'controls', 'brighter', 'darker',
-    'brightnessMode'].forEach(name => {
+    'brightnessMode', 'previous', 'next', 'endMode'].forEach(name => {
     actions[name] = arg => calls.push([name, arg]);
 });
 actions.video = (cv, x, y, w, h) => calls.push(['video', x, y, w, h]);
@@ -106,7 +106,7 @@ function checkPlayer() {
         screens:[{name:'CID', state:'ok'}, {name:'Cluster', state:'ok'}, {name:'HUD', state:'wait'}]};
     let cv = render('player', base({page:PAGE.PLAYER, player}));
     assert.deepStrictEqual(calls.pop(), ['video', VIDEO.x, VIDEO.y, VIDEO.w, VIDEO.h]);
-    assert.deepStrictEqual(keys(cv), ['SEEK_BACK', 'PLAY_PAUSE', 'SEEK_FORWARD', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST']);
+    assert.deepStrictEqual(keys(cv), ['SEEK_BACK', 'PLAY_PAUSE', 'SEEK_FORWARD', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'END_MODE', 'TO_LIST']);
     press(cv, 'SEEK_BACK'); assert.deepStrictEqual(calls.pop(), ['seek', -15]);
     press(cv, 'SEEK_FORWARD'); assert.deepStrictEqual(calls.pop(), ['seek', 15]);
     press(cv, 'PLAY_PAUSE'); assert.strictEqual(calls.pop()[0], 'toggle');
@@ -115,15 +115,15 @@ function checkPlayer() {
 
     cv = render('player-starting', base({page:PAGE.PLAYER, player:Object.assign({}, player,
         {status:'Resolving YouTube stream...', position:0, duration:null, playing:false, busy:true, picture:false})}), THEMES.amber);
-    assert.deepStrictEqual(keys(cv), ['BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST'], 'nothing to pause or seek while the stream is prepared');
+    assert.deepStrictEqual(keys(cv), ['BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'END_MODE', 'TO_LIST'], 'nothing to pause or seek while the stream is prepared');
     calls.length = 0;
     cv = render('player-ended', base({page:PAGE.PLAYER, notice:{text:'That is past the end of the video.', level:'info'},
         player:Object.assign({}, player, {status:'Finished', position:213, playing:false, ended:true, nearEnd:true})}));
-    assert.deepStrictEqual(keys(cv), ['PLAY_PAUSE', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST'], 'a finished video offers Play again, no seeking');
+    assert.deepStrictEqual(keys(cv), ['PLAY_PAUSE', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'END_MODE', 'TO_LIST'], 'a finished video offers Play again, no seeking');
     calls.length = 0;
     cv = render('player-error', base({page:PAGE.PLAYER, allowed:false, lock:'no-signal', player:Object.assign({}, player,
         {status:'Decoder stopped', error:'/media/usb/film.mkv: Invalid data found when processing input', playing:false, picture:false})}));
-    assert.deepStrictEqual(keys(cv), ['BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST'], 'no Play while playback is locked');
+    assert.deepStrictEqual(keys(cv), ['BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'END_MODE', 'TO_LIST'], 'no Play while playback is locked');
     assert.ok(!calls.some(c => c[0] === 'video'), 'no video rectangle without a picture');
 
     // 0.5.0: brightness and full screen from the player
@@ -133,7 +133,20 @@ function checkPlayer() {
     press(cv, 'BRIGHT_DOWN'); assert.strictEqual(calls.pop()[0], 'darker');
     press(cv, 'BRIGHT_MODE'); assert.strictEqual(calls.pop()[0], 'brightnessMode');
     press(cv, 'FULL_SCREEN'); assert.strictEqual(calls.pop()[0], 'full');
+    press(cv, 'END_MODE'); assert.strictEqual(calls.pop()[0], 'endMode');
     let rects = cv.targets;
+    rects.forEach((q, i) => rects.slice(i + 1).forEach(r => assert.ok(
+        q.x + q.w <= r.x || r.x + r.w <= q.x || q.y + q.h <= r.y || r.y + r.h <= q.y, q.key + ' overlaps ' + r.key)));
+
+    // 0.6.0 (issue #29): previous / next with a second video in the list, repeat / autoplay
+    calls.length = 0;
+    cv = render('player-list', base({page:PAGE.PLAYER, player:Object.assign({}, player, {list:3, afterEnd:'Autoplay next', repeat:true})}));
+    assert.deepStrictEqual(keys(cv), ['PREV_VIDEO', 'SEEK_BACK', 'PLAY_PAUSE', 'SEEK_FORWARD', 'NEXT_VIDEO', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP',
+        'STOP', 'FULL_SCREEN', 'END_MODE', 'TO_LIST']);
+    press(cv, 'PREV_VIDEO'); assert.strictEqual(calls.pop()[0], 'previous');
+    press(cv, 'NEXT_VIDEO'); assert.strictEqual(calls.pop()[0], 'next');
+    cv.targets.forEach(t => assert.ok(t.x >= VIDEO.x + VIDEO.w && t.x + t.w <= W - 24, t.key + ' inside the panel'));
+    rects = cv.targets;
     rects.forEach((q, i) => rects.slice(i + 1).forEach(r => assert.ok(
         q.x + q.w <= r.x || r.x + r.w <= q.x || q.y + q.h <= r.y || r.y + r.h <= q.y, q.key + ' overlaps ' + r.key)));
 }
@@ -152,12 +165,22 @@ function checkFull() {
     calls.length = 0;
     cv = ctxCanvas(80);
     ui.draw(cv, THEMES.ice, base({page:PAGE.PLAYER, player:Object.assign({}, player, {controls:true})}), actions);
-    assert.deepStrictEqual(keys(cv), ['SEEK_BACK', 'PLAY_PAUSE', 'SEEK_FORWARD', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'EXIT_FULL', 'SHOW_CONTROLS']);
+    assert.deepStrictEqual(keys(cv), ['SEEK_BACK', 'PLAY_PAUSE', 'SEEK_FORWARD', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'END_MODE', 'EXIT_FULL', 'SHOW_CONTROLS']);
     calls.length = 0;
     press(cv, 'PLAY_PAUSE');
     assert.deepStrictEqual(calls.map(c => c[0]), ['controls', 'toggle']);
     press(cv, 'EXIT_FULL'); assert.strictEqual(calls.pop()[0], 'full');
     cv.targets.forEach(q => assert.ok(q.y + q.h <= 600, q.key + ' on the screen'));
+    // with a list: previous / next beside the transport, no overlaps
+    cv = ctxCanvas(80);
+    ui.draw(cv, THEMES.ice, base({page:PAGE.PLAYER, player:Object.assign({}, player, {controls:true, list:2})}), actions);
+    assert.deepStrictEqual(keys(cv), ['PREV_VIDEO', 'SEEK_BACK', 'PLAY_PAUSE', 'SEEK_FORWARD', 'NEXT_VIDEO', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP',
+        'END_MODE', 'EXIT_FULL', 'SHOW_CONTROLS']);
+    calls.length = 0;
+    press(cv, 'NEXT_VIDEO'); assert.deepStrictEqual(calls.map(c => c[0]), ['controls', 'next']);
+    const own = cv.targets.filter(q => q.key !== 'SHOW_CONTROLS');
+    own.forEach((q, i) => own.slice(i + 1).forEach(r => assert.ok(
+        q.x + q.w <= r.x || r.x + r.w <= q.x || q.y + q.h <= r.y || r.y + r.h <= q.y, q.key + ' overlaps ' + r.key)));
     if (dump) fs.writeFileSync(path.join(dump, 'player-full.json'), JSON.stringify(cv.targets));
     // standard layout (no bare): the same within the 1600 x 520 page
     calls.length = 0;

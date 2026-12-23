@@ -1,14 +1,18 @@
 'use strict';
 
 /**
- * Rear window (HHS) and windscreen (HFS) heating through the climate panel.
+ * Rear window heating (HHS) and windscreen defrost through the climate panel.
+ * (0.6.0-0.6.6 pressed the HFS key for an electrically heated windscreen;
+ * cars without one did nothing. 0.6.7 uses the defrost program, key 0x03:
+ * maximum air to the windscreen, available on every car.)
  *
  * IHKA_G05.prg (docs/sgbd-seat-heating.md, md5 818700eb...):
- *   status  22 D8DB  byte 5 STAT_KLIMA_VORN_PRG_HHS_EIN, byte 6 ..._HFS_EIN,
- *                    TAB_KLIMA_SCHEIBENHEIZUNG 0 AUS, 1 EIN, 2 getaktet, 255 invalid
- *   button  31 01 A126 TASTE AKTION  (TAB_TASTEN_KLIMA: 0x02 HHS, 0x1A HFS;
+ *   status  22 D8DB  byte 5 STAT_KLIMA_VORN_PRG_HHS_EIN (TAB_KLIMA_SCHEIBENHEIZUNG
+ *                    0 AUS, 1 EIN, 2 getaktet, 255 invalid), byte 7
+ *                    STAT_KLIMA_VORN_PRG_DEFROST_EIN (0 AUS, 1 EIN)
+ *   button  31 01 A126 TASTE AKTION  (TAB_TASTEN_KLIMA: 0x02 HHS, 0x03 ENTFROSTUNG;
  *                    AKTION 1 pressed, 0 released). The reply carries the key
- *                    states; byte 1 STAT_TASTE_HHS_EIN, byte 24 STAT_TASTE_HFS_EIN,
+ *                    states; byte 1 STAT_TASTE_HHS_EIN, byte 2 STAT_TASTE_ENTFROSTUNG_EIN,
  *                    2 = not installed.
  *
  * A press is a virtual button press: it TOGGLES the heater through the normal
@@ -19,7 +23,7 @@
  *
  * Byte positions and key codes: IHKA_G05.prg and IHKA_G11.prg have identical
  * RES_0xD8DB_D, TAB_KLIMA_SCHEIBENHEIZUNG and TAB_TASTEN_KLIMA, and the same
- * positions for STAT_TASTE_HHS_EIN (1) / STAT_TASTE_HFS_EIN (24) in
+ * positions for STAT_TASTE_HHS_EIN (1) / STAT_TASTE_ENTFROSTUNG_EIN (2) in
  * RES_0xA126_R (IHKA_G11 only lacks the six trailing reserve bytes). Before the
  * first press of a drive the app reads the IHKA identification (22 F150) and
  * works only with these two variants; IHKA_G09 and unknown variants are
@@ -35,7 +39,7 @@ const ROUTINE = 0xA126;
 const WINDOWS = {
     rear: { name: 'Rear window', key: 0x02, statusByte: 5, keyByte: 1,
         enable: 'rearWindowAuto', mins: 'rearWindowMins' },
-    front: { name: 'Windscreen', key: 0x1A, statusByte: 6, keyByte: 24,
+    front: { name: 'Windscreen defrost', key: 0x03, statusByte: 7, keyByte: 2,
         enable: 'frontWindowAuto', mins: 'frontWindowMins' },
 };
 const COLD_DWELL_MS = 15000;
@@ -48,6 +52,9 @@ const MAX_PRESSES = 2;
 const TRANSIENT_RE = /busy|TEMPORARILY_NOT_ACCEPTED|transport refused/i;
 const TRANSIENT_RETRY_MS = 2000;
 const MAX_TRANSIENT = 10;
+// A virtual key press whose release is not confirmed may leave the key "held"
+// in the IHKA. Such a key is released again before any other press.
+const RELEASE_RETRY_MS = 3000;
 
 /** Positive D8DB payload (after 62 D8 DB) -> { rear, front } with
  * 0 off, 1 on, 2 pulsed, null = invalid / missing. */
@@ -91,6 +98,8 @@ class WindowHeat {
         this.ignition = null;
         this.coldSince = null;
         this.channels = {};
+        this.held = new Set();
+        this.releaseAt = 0;
         this.reset(null);
     }
     reset(ignition) {
@@ -148,6 +157,7 @@ class WindowHeat {
         const { now, cfg } = ctx;
         if (ctx.ignition !== this.ignition) this.reset(ctx.ignition);
         if (!ctx.vehicleOn) return;
+        if (!(await this.releaseHeld(ctx))) return;
         const stopAll = !ctx.mayContinue || !cfg.autoEnabled;
         if (!this.fired && !stopAll && ctx.startAllowed) {
             const cold = Number.isFinite(ctx.tempC) && Number.isFinite(ctx.tempAt) &&
@@ -171,7 +181,32 @@ class WindowHeat {
                 }
             }
         }
-        for (const id of Object.keys(WINDOWS)) await this.stepChannel(id, ctx, stopAll);
+        for (const id of Object.keys(WINDOWS)) {
+            if (this.held.size) break; // no further press while a key is held
+            await this.stepChannel(id, ctx, stopAll);
+        }
+    }
+    /** Release keys whose release was not confirmed before anything else.
+     * Returns true when no key is held any more. */
+    async releaseHeld(ctx) {
+        if (!this.io.release || !this.held.size) return true;
+        const { now } = ctx;
+        if (now < this.releaseAt) return false;
+        this.releaseAt = now + RELEASE_RETRY_MS;
+        for (const key of Array.from(this.held)) {
+            const w = Object.values(WINDOWS).find(x => x.key === key);
+            const r = await this.io.release(key);
+            if (r.ok) {
+                this.held.delete(key);
+                this.io.record('WINDOW KEY RELEASED', w.name + ' button released | ' + r.raw);
+            } else if (TRANSIENT_RE.test(r.error || '')) {
+                this.releaseAt = now + TRANSIENT_RETRY_MS;
+            } else {
+                this.io.record('WINDOW KEY HELD', w.name + ' button release not confirmed (' + (r.error || 'no reply') +
+                    '); retry in ' + RELEASE_RETRY_MS / 1000 + ' s, no press meanwhile | ' + (r.raw || '-'));
+            }
+        }
+        return this.held.size === 0;
     }
     finish(id, note) {
         Object.assign(this.channels[id], { state: 'done', note });
@@ -188,10 +223,19 @@ class WindowHeat {
         c.nextAt = now + READ_RETRY_MS;
         return { error: r.error || 'no reply', raw: r.raw };
     }
-    async press(id, c) {
+    async press(id, c, off = false) {
         const w = WINDOWS[id];
+        const r = await this.io.press(w.key, { off });
+        // Busy channel: nothing was sent, so it is no attempt.
+        if (!r.ok && TRANSIENT_RE.test(r.error || '') && ++c.transient < MAX_TRANSIENT)
+            return { transient: true, error: r.error };
         c.presses++;
-        const r = await this.io.press(w.key);
+        if (r.releaseOk === false) {
+            this.held.add(w.key);
+            this.releaseAt = 0;
+            this.io.record('WINDOW KEY HELD', w.name + ' button release not confirmed after the press; ' +
+                'releasing again before anything else | ' + (r.raw || '-'));
+        }
         const keyState = r.keyStates && r.keyStates.length > w.keyByte ? r.keyStates[w.keyByte] : null;
         return { ok: r.ok, notInstalled: keyState === 2, raw: r.raw, error: r.error };
     }
@@ -242,6 +286,7 @@ class WindowHeat {
                 return;
             }
             const p = await this.press(id, c);
+            if (p.transient) { c.nextAt = now + TRANSIENT_RETRY_MS; return; }
             this.io.record(p.ok ? 'WINDOW PRESS' : 'WINDOW PRESS FAILED', w.name + ' button press for ON | ' +
                 (p.raw || p.error || '-'));
             if (p.notInstalled) {
@@ -306,7 +351,8 @@ class WindowHeat {
                     ' presses; use the button');
                 return;
             }
-            const p = await this.press(id, c);
+            const p = await this.press(id, c, true);
+            if (p.transient) { c.nextAt = now + TRANSIENT_RETRY_MS; return; }
             this.io.record(p.ok ? 'WINDOW PRESS' : 'WINDOW PRESS FAILED', w.name + ' button press for OFF | ' +
                 (p.raw || p.error || '-'));
             Object.assign(c, { state: 'stopVerify', nextAt: Date.now() + VERIFY_MS, fails: 0 });

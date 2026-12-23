@@ -2,7 +2,7 @@
   "id": "g21_wheelheat",
   "title": "Heating Comfort",
   "description": "Automatic seat, steering-wheel and window heating with control-unit detection (BDC or seat modules), adjustable settings, manual controls, and diagnostic logs. Stable.",
-  "version": "0.6.5",
+  "version": "0.6.7",
   "mguAppStartType": "autostart",
   "vendor": "G21 Offline Lab",
   "loggingId": "OAB2",
@@ -227,13 +227,13 @@
     },
     {
       "key": "frontWindowAuto",
-      "label": "Windscreen heating (if fitted)",
+      "label": "Windscreen defrost (air)",
       "type": "bool",
       "default": false
     },
     {
       "key": "frontWindowMins",
-      "label": "Windscreen duration",
+      "label": "Windscreen defrost duration",
       "type": "number",
       "unit": "min",
       "default": 3,

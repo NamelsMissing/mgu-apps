@@ -16,6 +16,15 @@ const cp = require('child_process');
 const SLOTS = 3, HEADER = 64, ID = 73;
 const MAGIC = 0x4656474d;
 const QUEUE_FRAMES = 3;
+// Buffer (0.6.2): up to 0.6.1 at most QUEUE_FRAMES frames (about 0.1 s) waited between ffmpeg and the screen, so
+// any short hold-up of the decoder (the MGU busy elsewhere, a slow read from the stick) emptied it: the picture
+// waited and the sound was held with it - a short hang of both. Now about BUFFER_S of frames (at most
+// MAX_QUEUE_FRAMES: 19 MB at 960 x 540), and at the start and after a stall the picture goes on once PREROLL_S
+// of frames are there again (at most REFILL_MS later), not with the very next frame (which stalled again at once).
+const BUFFER_S = 0.8, MAX_QUEUE_FRAMES = 24, PREROLL_S = 0.3, REFILL_MS = 1500;
+// Hang-ups of the app itself (garbage collection, a blocking write): measured every LAG_MS while a video plays
+// and logged with the memory line (lag=<longest>ms/<count over LAG_LOG_MS>).
+const LAG_MS = 50, LAG_LOG_MS = 100;
 // Frame rate (0.5.0): the video's own (a 23.98 fps film plays at 23.98, not at 15 with every third frame
 // dropped unevenly), at most MAX_FPS (a 50 / 60 fps video plays at 30); ffmpeg names the rate it delivers.
 // Settings > Frame rate "15" keeps 0.4's fixed ECONOMY_FPS. A local video that the MGU cannot decode in
@@ -43,7 +52,7 @@ const STREAM_RETRIES = 2, STREAM_RETRY_WINDOW_MS = 120000;
 // put together in reused buffers (0.5.0: 0.4.10 copied every pipe chunk into a new, growing buffer, about
 // 1 MB of garbage per frame); a full collection blocks the app for a moment (sound and picture stop), so it
 // runs only when the app really grows.
-const GC_RSS_BYTES = 220 << 20, MEMORY_LOG_MS = 30000, POOL_FRAMES = QUEUE_FRAMES + 3;
+const GC_RSS_BYTES = 220 << 20, MEMORY_LOG_MS = 30000, POOL_SPARE = 3;
 let collect;                        // global.gc, made available at run time (undefined: not looked up yet)
 function collector() {
     if (collect !== undefined) return collect;
@@ -209,6 +218,8 @@ class VideoBridge {
         this.frameRate = opts.frameRate || 'auto';               // 'auto' (the video's, up to 30) | '15'
         this.picture = opts.picture || null;                     // picture.js: brightness of every frame
         this.stalls = []; this.slowInput = null;
+        this.refillAt = 0; this.refillTimer = null;            // waiting for PREROLL_S of frames (_filling)
+        this.hitches = 0; this.lag = {max:0, over:0};          // since the last memory line
         this.width = 640; this.height = 360; this.frameSize = 0;
         this.queue = []; this.timer = null; this.due = 0; this.startedAt = 0;
         this.decoderDone = false; this.exitCode = null; this.stderrText = '';
@@ -271,13 +282,38 @@ class VideoBridge {
             if (this.fillAt === this.frameSize) { this.queue.push(this.filling); this.filling = null; }
         }
         // A full queue stops reading; the pipe then holds the decoder at the playback rate.
-        if (this.queue.length >= QUEUE_FRAMES && this.child && this.child.stdout) this.child.stdout.pause();
+        if (this.queue.length >= this.queueMax() && this.child && this.child.stdout) this.child.stdout.pause();
         if (this.status === 'Buffering...' && this.queue.length) this.status = 'Playing';
         this._schedule();
+    }
+    /** How many decoded frames may wait: about BUFFER_S at the video's rate (QUEUE_FRAMES while it is unknown). */
+    queueMax() {
+        return this.fps ? Math.max(QUEUE_FRAMES, Math.min(MAX_QUEUE_FRAMES, Math.ceil(this.fps * BUFFER_S))) : QUEUE_FRAMES;
+    }
+    /**
+     * At the start and after a stall: true while the picture still waits for PREROLL_S of frames (at most
+     * REFILL_MS, or until the decoder is done). The decoder is kept reading meanwhile.
+     */
+    _filling() {
+        if (!this.refillAt) return false;
+        const need = Math.min(this.queueMax(), Math.max(1, Math.ceil(this.fps * PREROLL_S)));
+        const waited = Date.now() - this.refillAt;
+        if (this.queue.length >= need || this.decoderDone || waited >= REFILL_MS) {
+            this.refillAt = 0;
+            if (this.refillTimer) { clearTimeout(this.refillTimer); this.refillTimer = null; }
+            return false;
+        }
+        if (this.child && this.child.stdout && this.child.stdout.isPaused()) this.child.stdout.resume();
+        if (!this.refillTimer) {
+            this.refillTimer = setTimeout(() => { this.refillTimer = null; this._schedule(); }, REFILL_MS - waited + 5);
+            if (this.refillTimer.unref) this.refillTimer.unref();
+        }
+        return true;
     }
     _schedule() {
         if (this.timer !== null || !this.playing || this.paused) return;
         if (!this.fps) return this._awaitRate();
+        if (this._filling()) return;
         const now = Date.now();
         // After a pause, a stall or the very first frame the clock starts again from now.
         if (!this.due || now - this.due > 4 * this.frameMs) this.due = now;
@@ -290,10 +326,10 @@ class VideoBridge {
         if (frame) {
             try { this._writeFrame(frame); }
             catch (e) { return this._fail('Frame buffer failed', e.message, 'decoder.framebuffer'); }
-            if (frame.length === this.frameSize && this.pool.length < POOL_FRAMES) this.pool.push(frame);
+            if (frame.length === this.frameSize && this.pool.length < this.queueMax() + POOL_SPARE) this.pool.push(frame);
             this.due += this.frameMs;
             this._holdAudio(false);
-            if (this.queue.length < QUEUE_FRAMES && this.child && this.child.stdout) this.child.stdout.resume();
+            if (this.queue.length < this.queueMax() && this.child && this.child.stdout) this.child.stdout.resume();
         }
         if (!this.queue.length && this.decoderDone) return this._finish();
         // A frame was shown: the next one is due a frame time later, queued already or not.
@@ -302,6 +338,7 @@ class VideoBridge {
         this.due = 0;
         if (this.frames && this.status !== 'Buffering...') {
             this.status = 'Buffering...'; this._holdAudio(true);
+            this.hitches++; this.refillAt = Date.now();
             if (this._tooSlow()) return;
         } else if (this.frames) this._holdAudio(true);
     }
@@ -358,11 +395,14 @@ class VideoBridge {
         if (this.carRetry) { clearTimeout(this.carRetry); this.carRetry = null; }
         if (this.memTimer) { clearInterval(this.memTimer); this.memTimer = null; }
         if (this.rateTimer) { clearTimeout(this.rateTimer); this.rateTimer = null; }
+        if (this.refillTimer) { clearTimeout(this.refillTimer); this.refillTimer = null; }
+        if (this.lagTimer) { clearInterval(this.lagTimer); this.lagTimer = null; }
+        this.refillAt = 0;
         this.carRetries = 0;
         this.audioOnly = false;
         if (this.child) { try { this.child.kill('SIGKILL'); } catch (_) {} this.child = null; }
         this._stopAudio();
-        this.queue.forEach(f => { if (f.length === this.frameSize && this.pool.length < POOL_FRAMES) this.pool.push(f); });
+        this.queue.forEach(f => { if (f.length === this.frameSize && this.pool.length < this.queueMax() + POOL_SPARE) this.pool.push(f); });
         this.queue = []; this.filling = null; this.fillAt = 0;
         this.playing = false; this.paused = false;
     }
@@ -478,6 +518,7 @@ class VideoBridge {
         }
         this.frames = 0; this.startedAt = seconds; this.filling = null; this.fillAt = 0;
         this.queue = []; this.due = 0; this.decoderDone = false; this.exitCode = null; this.stderrText = '';
+        this.refillAt = Date.now();          // the first frame waits for PREROLL_S of frames
         // Settings > Frame rate 15, or a video found too slow for the MGU: 0.4's fixed 15 fps (known at once).
         // Otherwise the video's own rate up to 30, as ffmpeg names it in its output line (loglevel info).
         const economy = this.frameRate === '15' || this.slowInput === input;
@@ -695,6 +736,16 @@ class VideoBridge {
      * Node holds many freed pipe buffers (Node 8 frees them late), and logs its memory now and then.
      */
     _watchMemory() {
+        if (!this.lagTimer) {
+            let last = Date.now();
+            this.lagTimer = setInterval(() => {
+                const now = Date.now(), late = now - last - LAG_MS;
+                last = now;
+                if (late > this.lag.max) this.lag.max = late;
+                if (late >= LAG_LOG_MS) this.lag.over++;
+            }, LAG_MS);
+            if (this.lagTimer.unref) this.lagTimer.unref();
+        }
         if (this.memTimer) return;
         let logged = 0;
         this.memTimer = setInterval(() => {
@@ -705,7 +756,10 @@ class VideoBridge {
                 const after = process.memoryUsage();
                 this.event('INFO', 'memory', 'rss=' + Math.round(after.rss / 1048576) + 'MB external=' +
                     Math.round(after.external / 1048576) + 'MB heap=' + Math.round(after.heapUsed / 1048576) + 'MB' +
-                    (this.playing && !this.audioOnly ? ' fps=' + Math.round((this.fps || 0) * 100) / 100 + ' ' + this.width + 'x' + this.height : ''));
+                    (this.playing && !this.audioOnly ? ' fps=' + Math.round((this.fps || 0) * 100) / 100 + ' ' + this.width + 'x' + this.height +
+                        ' queue=' + this.queue.length + '/' + this.queueMax() + ' stalls=' + this.hitches : '') +
+                    ' lag=' + Math.max(0, Math.round(this.lag.max)) + 'ms/' + this.lag.over);
+                this.hitches = 0; this.lag = {max:0, over:0};
             }
         }, 1000);
     }
@@ -737,6 +791,18 @@ class VideoBridge {
         }, 250);
         this._watchMemory();
         this.event('INFO', 'playback.sound_only', 'audio=' + audio + ' at=' + Math.round(this.position) + 's');
+        return true;
+    }
+    /**
+     * Sound only from the start, for a local file (the next video while driving or in the background):
+     * no picture decoder first. A YouTube link must be looked up: start() it instead.
+     */
+    playSoundOnly(source, seconds, audio) {
+        if (!source || source.type === 'youtube' || !source.path) return false;
+        this.stop();
+        this.source = source; this.input = source.path; this.duration = null;
+        if (!this.startAudioOnly(seconds, audio)) return false;
+        if (this.ffmpeg) this._localDuration(source.path, this.generation);
         return true;
     }
     /** Sound only came to an end: the file's end, or a stream that broke off (Play goes on from the position). */
@@ -807,4 +873,4 @@ class VideoBridge {
 }
 module.exports = { VideoBridge, youtubeError, executable, frameHeader, rendererRegister, videoOp, resolveYoutube,
     parseResolver, parseClock, probeDuration, sweepStale, collector, errorText, HTTP_RETRY, FPS, ECONOMY_FPS, MAX_FPS,
-    HEADER, SLOTS, ID, MAGIC, QUEUE_FRAMES };
+    HEADER, SLOTS, ID, MAGIC, QUEUE_FRAMES, MAX_QUEUE_FRAMES, BUFFER_S, PREROLL_S };

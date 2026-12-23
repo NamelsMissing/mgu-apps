@@ -62,11 +62,12 @@ async function run() {
 
     const clicks = {}, hooks = {}, settings = {resolution:'640', audio:'off', renderer:'auto'};
     let frame = null, tick = null, visible = true, focus = true, speed = null, writes = 0;
+    const watched = {};
     const ctx = {
         log:{info() {}, warn() {}, error() {}}, dataDir:dir, spec:{version:'0.2.0'},
         settings:{get:key => settings[key], set:(key, value) => { settings[key] = value; }, setMany:o => Object.assign(settings, o)},
         theme:() => THEMES.ice,
-        signals:{watch:(iface, instance, handlers) => { speed = handlers.statusCarSpeed2; return Promise.resolve({}); }},
+        signals:{watch:(iface, instance, handlers) => { Object.assign(watched, handlers); if (handlers.statusCarSpeed2) speed = handlers.statusCarSpeed2; return Promise.resolve({}); }},
         display:{gpu:{ready:true, native:true, info:{video:true}, _write:() => { writes++; return true; }}, active:name => name === 'MAIN' && visible},
         ui:{onClick:(id, fn) => { clicks[id] = fn; }, onVisible:fn => { hooks.visible = fn; }, onFocus:fn => { hooks.focus = fn; },
             hasFocus:() => focus, isVisible:name => name === 'MAIN' && visible, image:(name, cv) => { frame = cv; return Promise.resolve(); }},
@@ -104,9 +105,9 @@ async function run() {
         parked();
         press('ITEM_0');
         assert.ok(playing());
-        assert.deepStrictEqual(keys(), ['BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST'], 'starting: nothing to pause yet');
+        assert.deepStrictEqual(keys(), ['BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'END_MODE', 'TO_LIST'], 'starting: nothing to pause yet');
         await until(() => video.frames > 3 && video.duration !== null, 5000, 'frames and length');
-        assert.deepStrictEqual(keys(), ['SEEK_BACK', 'PLAY_PAUSE', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'TO_LIST'], '+15 s is not offered 15 s before the end (4 s clip)');
+        assert.deepStrictEqual(keys(), ['SEEK_BACK', 'PLAY_PAUSE', 'BRIGHT_DOWN', 'BRIGHT_MODE', 'BRIGHT_UP', 'STOP', 'FULL_SCREEN', 'END_MODE', 'TO_LIST'], '+15 s is not offered 15 s before the end (4 s clip)');
         assert.ok(hasVideoOp(), 'video rectangle drawn and the frame buffer registered');
         await until(() => video.position > 1, 3000, 'one second played');
         press('SEEK_BACK');
@@ -267,6 +268,76 @@ async function run() {
         assert.strictEqual(video.active, false, '"Stop playback" stops as before');
         settings.driveAudio = undefined; settings.audio = 'off'; video.aplay = null;
         parked();
+
+        // 0.6.0 (issue #29): previous / next, the steering wheel's track buttons, repeat and autoplay
+        assert.ok(watched.statusSearchSwitch1 && watched.statusPushButtonSkip, 'the track buttons are watched');
+        cp.execFileSync(ffmpeg, ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15', '-t', '2', '-c:v', 'mpeg4', '-y',
+            path.join(dir, 'videos', 'Second.mp4')]);
+        hooks.tab(0); clicks.BTN_PAGE(); clicks.BTN_PAGE(); hooks.tab(0);
+        assert.deepStrictEqual(keys().filter(k => k.indexOf('ITEM_') === 0), ['ITEM_0', 'ITEM_1'], 'Clip and Second listed');
+        const fresh = setInterval(parked, 1000);          // the speed stays fresh while the videos play to their end
+        parked(); press('ITEM_0');
+        await until(() => video.frames > 0, 5000, 'Clip plays');
+        assert.ok(keys().includes('PREV_VIDEO') && keys().includes('NEXT_VIDEO'), 'two videos: previous / next offered');
+        press('NEXT_VIDEO');
+        assert.ok(playing() && /Second/.test(video.source.path), 'Next plays the next video');
+        await until(() => video.frames > 0, 5000, 'Second plays');
+        press('NEXT_VIDEO');
+        assert.ok(/Clip/.test(video.source.path), 'past the last one comes the first');
+        await until(() => video.frames > 0, 5000, 'Clip again');
+        const wheel = v => watched.statusSearchSwitch1({operationPushButtonAudioAutomaticTuningSteeringWheel:v});
+        const stack = v => watched.statusPushButtonSkip({statusPushButtonSkip:v});
+        wheel('SUCHLAUF_AUFWAERTS_MENUE_SKIP_RECHTS');
+        wheel('SUCHLAUF_AUFWAERTS_MENUE_SKIP_RECHTS');
+        stack('KEINE_AKTION');
+        assert.ok(/Clip/.test(video.source.path), 'a repeat or an idle update from the other control does not skip');
+        wheel(0);
+        assert.ok(/Second/.test(video.source.path), 'the named right wheel button switches on release');
+        stack('TASTE_SKIP_MINUS_LINKS_BETAETIGT');
+        stack('KEINE_AKTION');
+        assert.ok(/Clip/.test(video.source.path), 'the named left console button returns to the previous video');
+        wheel(2); wheel(0);
+        assert.ok(/Second/.test(video.source.path), 'a numeric right wheel button still works');
+        wheel(1); wheel(0);
+        assert.ok(/Clip/.test(video.source.path), 'a numeric left wheel button still works');
+        await until(() => video.frames > 0, 5000, 'Clip after the wheel');
+        // held: -15 s each second (here back to the start), and no skip when it is let go
+        await until(() => video.position > 1.2, 5000, 'Clip past 1 s');
+        const held = video.generation;
+        wheel(1);
+        await until(() => video.generation !== held, 2500, 'the held left button seeks back');
+        assert.ok(/Clip/.test(video.source.path) && video.position < 1, 'held: -15 s, the same video');
+        await sleep(200);
+        wheel(0);
+        assert.ok(/Clip/.test(video.source.path), 'letting go after a hold does not skip');
+        await until(() => video.frames > 0, 5000, 'Clip after the hold');
+        // Repeat: the video starts again by itself
+        assert.strictEqual(settings.afterEnd, undefined);
+        press('END_MODE');
+        assert.strictEqual(settings.afterEnd, 'repeat');
+        await until(() => video.ended || video.position > 3, 8000, 'Clip near its end');
+        const first = video.generation;
+        await until(() => video.generation !== first && video.playing, 8000, 'Clip repeated');
+        assert.ok(/Clip/.test(video.source.path) && video.position < 2, 'Repeat: the same video from the start');
+        // Autoplay next: Second follows Clip; after the last one of the list playback ends
+        press('END_MODE');
+        assert.strictEqual(settings.afterEnd, 'next');
+        await until(() => /Second/.test(video.source.path) && video.playing, 10000, 'autoplay of Second');
+        await until(() => video.ended, 8000, 'Second finished');
+        tick(); tick();
+        assert.ok(!video.playing && /Second/.test(video.source.path), 'the last video of the list: autoplay stops');
+        // driving with the sound only: Next goes on with the sound of the next video, no picture
+        settings.audio = 'alsa'; video.aplay = sink;
+        press('PLAY_PAUSE');
+        await until(() => video.frames > 0, 5000, 'Second again');
+        clearInterval(fresh);
+        speed({speedVehicleCentreOfGravity:640});
+        assert.ok(video.audioOnly, 'driving: sound only');
+        wheel(1); wheel(0);
+        assert.ok(video.playing && video.audioOnly && /Clip/.test(video.source.path), 'previous while driving: the sound of Clip');
+        assert.ok(!video.child && video.fd === null, 'and no picture');
+        settings.afterEnd = 'stop'; settings.audio = 'off'; video.aplay = null;
+        video.stop(); parked();
 
         // YouTube without yt-dlp: a clear state instead of an endless "resolving"
         hooks.tab(1); parked(); press('ITEM_0');
