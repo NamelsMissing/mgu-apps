@@ -51,7 +51,7 @@ You don't have to type on the car at all:
 
 ## Apps available from this main source
 
-Version numbers below are those in the **main** store catalog. **Stable** is the maintainer's release classification for basic app use; it does not mean every feature, hardware variant or vehicle control path has been validated. **Beta / Experimental** identifies apps not yet classified as stable. Individual experimental features and safety restrictions remain documented. Versions below are repository versions on `main`, **not a readout of what is installed in your car**. Consult each app's guide and its vehicle-verification notes before operating it.
+Version numbers below are those in the **main** store catalog. **Stable** is the maintainer's release classification for basic app use; it does not mean every feature, hardware variant or vehicle control path has been validated. **Beta / Experimental** identifies apps not yet classified as stable. Individual experimental features and safety restrictions remain documented. Versions below are repository versions on `main`. Consult each app's guide and its vehicle-verification notes before operating it.
 
 ### Comfort and vehicle
 
