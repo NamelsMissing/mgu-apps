@@ -1,14 +1,19 @@
-# MGU Video Hub 0.6.0 (experimental)
+# MGU Video Hub 0.6.1 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.6.1
+
+- **The track buttons work.** On the reporter's BMW the steering wheel's and the centre console's track buttons report the names of their values (`SUCHLAUF_AUFWAERTS_MENUE_SKIP_RECHTS`, `TASTE_SKIP_MINUS_LINKS_BETAETIGT`, ...), not numbers; 0.6.0 only took numbers and ignored every press. Both are taken now (patch from issue #29, tested by its reporter in the car).
+- **Short press and hold.** A short press is previous / next when the button is let go (Previous more than 3 s into a video starts it again). Held, the button seeks -15 / +15 s after one second and then every second, and letting it go changes nothing else. A hold stops seeking by itself after 15 s, in case the release is not received. The log records `player.track_button`, `player.track_seek` and `player.track_release`.
 
 ## What changed in 0.6.0
 
 Asked for in issue #29.
 
 - **Previous / next.** The player (window and full screen) has previous and next buttons beside -15 / +15 s once the video's list holds a second video. The list is the one the video came from: *Library* (uploads and USB) or *YouTube*. Next after the last video goes to the first. Previous more than 3 s into a video starts it again, as in the car's own media player.
-- **The steering wheel's track buttons.** The left / right track buttons on the multifunction steering wheel (and those on the centre console) work as previous / next while a video plays or the player is open (SOME/IP `SteeringWheelPushButton.statusSearchSwitch1`, `CenterStack.statusPushButtonSkip`; a held button counts once). The car's own audio source sees the same press, so the radio or another source may skip as well.
+- **The steering wheel's track buttons.** The left / right track buttons on the multifunction steering wheel (and those on the centre console) work as previous / next while a video plays or the player is open (SOME/IP `SteeringWheelPushButton.statusSearchSwitch1`, `CenterStack.statusPushButtonSkip`). The car's own audio source sees the same press, so the radio or another source may skip as well.
 - **Repeat and autoplay.** *Settings > When a video ends*: *Stop* (as before), *Repeat the video* or *Play the next video (autoplay)*; autoplay stops after the last video of the list. The button between *Full screen* and *Back to list* switches the same setting (*Repeat off*, *Repeat video*, *Autoplay next*).
 - Driving or in the background with the sound only, previous / next, repeat and autoplay go on with the sound of the next video (a local file without starting its picture first).
 

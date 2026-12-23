@@ -25,7 +25,17 @@ const NOTICE_MS = {info:6000, warn:8000, error:10000};
 const CONTROLS_MS = 5000;             // full screen: the controls go this long after the last touch or press
 const HOUSEKEEPING_MS = 500;          // safety, mirror and background checks also while the screen is hidden
 const RESTART_S = 3;                  // Previous after this far into a video starts it again (as a car's media player)
-const KEY_GAP_MS = 350;               // a track button's press counts once (the car repeats the value)
+const TRACK_HOLD_MS = 1000;           // first seek after one second, then one seek per second
+const TRACK_HOLD_LIMIT_MS = 15000;    // stop seeking if the release signal is lost
+const TRACK_SEEK_S = 15;
+const TRACK_DIRECTIONS = new Map([
+    [1, -1],
+    [2, 1],
+    ['SUCHLAUF_ABWAERTS_MENUE_SKIP_LINKS', -1],
+    ['SUCHLAUF_AUFWAERTS_MENUE_SKIP_RECHTS', 1],
+    ['TASTE_SKIP_MINUS_LINKS_BETAETIGT', -1],
+    ['TASTE_SKIP_MINUS_RECHTS_BETAETIGT', 1],
+]);
 const END_MODES = ['stop', 'repeat', 'next'];
 const END_LABEL = {stop:'Repeat off', repeat:'Repeat video', next:'Autoplay next'};
 
@@ -33,7 +43,7 @@ mgu.run({
     async start(ctx) {
         const log = ctx.log;
         const ui = makeUi(G, kitCanvas);
-        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.6.0');
+        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.6.1');
         const record = (level, event, detail) => diagnostics.add(level, event, detail);
         const guard = new ParkedGuard();
         const links = new LinkStore(ctx.dataDir);
@@ -373,21 +383,57 @@ mgu.run({
             switchTo(sourceOf(item), 0);
         }
         /**
-         * The track buttons on the steering wheel (and on the centre console): previous / next while a video plays,
-         * or on the Player page. The car repeats the value while a button is held: a press counts once.
+         * The track buttons on the steering wheel and on the centre console (issue #29, patch by its reporter):
+         * a short press is previous / next when the button is let go; held, -15 / +15 s each second. The car
+         * sends the enum's names (or numbers); any other value of the same control is the release.
          */
-        let lastKey = 0, keyHeld = false;
-        function trackButton(value) {
-            const dir = value === 1 ? -1 : value === 2 ? 1 : 0;
-            if (!dir) { keyHeld = false; return; }
-            if (keyHeld || Date.now() - lastKey < KEY_GAP_MS) return;
-            keyHeld = true; lastKey = Date.now();
+        let trackPress = null;
+        function trackButton(label, value) {
+            const direction = TRACK_DIRECTIONS.get(value);
+            if (!direction) {
+                if (!trackPress || trackPress.label !== label || (typeof value !== 'number' && typeof value !== 'string')) return;
+                const press = trackPress;
+                trackPress = null;
+                clearInterval(press.timer);
+                const elapsed = Date.now() - press.started;
+                record('INFO', 'player.track_release', label + ' ' + elapsed + ' ms');
+                if (elapsed < TRACK_HOLD_MS && press.source === current && press.generation === video.generation) {
+                    record('INFO', 'player.track_button', press.direction > 0 ? 'next' : 'previous');
+                    touched();
+                    skip(press.direction);
+                }
+                return;
+            }
+            if (trackPress && trackPress.label === label && trackPress.direction === direction) return;
+            if (trackPress) {
+                clearInterval(trackPress.timer);
+                trackPress = null;
+            }
             if (!current || !(busy() || video.ended || (front && page === PAGE.PLAYER))) return;
-            record('INFO', 'player.track_button', dir > 0 ? 'next' : 'previous');
-            skip(dir);
+            const press = {label, direction, source:current, generation:video.generation, started:Date.now()};
+            trackPress = press;
+            const delta = direction * TRACK_SEEK_S;
+            press.timer = setInterval(() => {
+                if (Date.now() - press.started >= TRACK_HOLD_LIMIT_MS || current !== press.source ||
+                    video.generation !== press.generation || !busy() || (!playbackAllowed() && !video.audioOnly)) {
+                    clearInterval(press.timer);
+                    return;
+                }
+                if (!video.playing) return;
+                if ((delta < 0 && video.position <= 0) ||
+                    (delta > 0 && video.duration && video.position + delta >= video.duration - 1)) {
+                    clearInterval(press.timer);
+                    return;
+                }
+                touched();
+                record('INFO', 'player.track_seek', delta + ' s');
+                seek(delta);
+                press.generation = video.generation;
+            }, TRACK_HOLD_MS);
+            if (press.timer.unref) press.timer.unref();
         }
         const watchButton = (iface, field, member) => ctx.signals.watch(iface, '1', {
-            [field]: v => trackButton(v && typeof v === 'object' ? v[member] : v),
+            [field]: v => trackButton(iface, v && typeof v === 'object' ? v[member] : v),
         }, log).then(s => {
             if (s && s.error) record('WARN', 'vehicle.track_buttons', iface.split('.').pop() + ': ' + s.error);
         }).catch(e => record('WARN', 'vehicle.track_buttons', iface.split('.').pop() + ': ' + e.message));
