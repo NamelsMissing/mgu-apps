@@ -53,6 +53,11 @@ assert.ok(/<label class="pick"><span id="romname">[^<]*<\/span><input type="file
 // 0.18.5: BIOS files one after another; game uploads report their progress (XHR) and a lost connection plainly.
 assert.ok(/post\('\/bios\?name='/.test(script) && /x\.upload\.onprogress/.test(script) && /Connection to the car lost/.test(script));
 assert.ok(/files\[i\],null,60000\)/.test(script) && /x\.timeout=wait/.test(script), 'BIOS uploads have a time limit (0.18.6)');
+// 0.19.2: a game already on the car is noticed before upload; after the last byte the page says the car is saving;
+// success ticks, empties the field and reloads; a lost answer is resolved by the car's list.
+assert.ok(/function onCar\(kind,name\)/.test(script) && /is already on the car\. Upload it again and replace it\?/.test(script));
+assert.ok(/The car is checking and saving the game/.test(script) && /function uploaded\(file\)/.test(script) && /return load\(\)/.test(script));
+assert.ok(/is on the car\. Pick it on the BMW screen/.test(script), 'lost answer checked against the list');
 // Bigger pad (0.18.3): face buttons 40 % of the action pad, the pads up to 260 px.
 assert.ok(/\.face\{position:absolute;width:40%;height:40%/.test(html) && /#dpad\{[^}]*width:min\(46vw,260px\)/.test(html));
 new Function(/<script>([\s\S]*)<\/script>/.exec(html)[1]);

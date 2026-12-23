@@ -47,8 +47,8 @@ __asm__(".symver exp2f,exp2f@GLIBC_2.2.5");
 __asm__(".symver logf,logf@GLIBC_2.2.5");
 __asm__(".symver log2f,log2f@GLIBC_2.2.5");
 __asm__(".symver powf,powf@GLIBC_2.2.5");
-__asm__(".symver shm_open,shm_open@GLIBC_2.2.5");
-__asm__(".symver shm_unlink,shm_unlink@GLIBC_2.2.5");
+/* shm_open/shm_unlink: not bound to libc.so.6 (glibc 2.27 has them only in librt, which a core loads after
+ * libc, so the loader stops at libc); compat.c defines them inside the core (Retro Cores 0.7.1). */
 __asm__(".symver memcpy,memcpy@GLIBC_2.2.5");
 __asm__(".symver dlopen,dlopen@GLIBC_2.2.5");
 __asm__(".symver dlsym,dlsym@GLIBC_2.2.5");

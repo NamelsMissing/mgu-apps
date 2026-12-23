@@ -1,4 +1,14 @@
-# GameStation Retro Cores 0.7.0
+# GameStation Retro Cores 0.7.1
+
+0.7.1 fixes the Nintendo DS core, which did not load on the car: `Could not load retro core: .../nds.so: symbol shm_open version GLIBC_2.2.5 not defined in file libc.so.6 with link time reference`.
+
+- **Cause:** the core is built on a host with glibc 2.39, where `shm_open` and `shm_unlink` are in `libc.so.6`. The build bound them to `libc.so.6`, but the MGU has glibc 2.27, which has them only in `librt.so.1`. The core loads `librt` itself, so `librt` comes after `libc` in the loader's search order. When the loader reaches `libc.so.6`, the file named in the version entry, and does not find the symbol there, it stops.
+- **Why other symbols were fine:** `pthread_*` and `dl*` work although they are bound the same way, because the worker loads `libpthread` and `libdl` before `libc`.
+- **Fix:** `tools/glibc217/compat.c` now defines `shm_open` and `shm_unlink` inside the core, as glibc does (a file under `/dev/shm`). `glibc217.h` no longer binds them to `libc.so.6`.
+- **Build check:** the build now fails when a core imports a symbol that glibc 2.27 has only in `librt` (`shm_*`, `mq_*`, `aio_*`, `timer_*`).
+- **Only `nds.so` was rebuilt** (`tools/build_gamestation_retro.py --toolchain gcc --core nds`). The worker and all other cores are unchanged.
+- **Load test:** every core was loaded with `dlopen(RTLD_NOW)` under the dynamic loader and libraries of Ubuntu 18.04's glibc 2.27 (`libc6_2.27-3ubuntu1`). The old `nds.so` failed with exactly the car's message. The new one and all 21 others load.
+
 
 0.7.0 adds eight cores for eleven consoles (GameStation 0.18.0 shows them as experimental):
 

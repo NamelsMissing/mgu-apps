@@ -88,7 +88,7 @@ input[type=file]{width:100%;color:var(--text);margin:8px 0}
 .pick input{position:absolute;top:0;left:0;width:100%;height:100%;margin:0;opacity:0;font-size:16px}
 .pick.chosen{border-style:solid;color:var(--text)}
 .go{background:var(--p);color:#05070a;border:0;border-radius:10px;padding:11px 16px;font:inherit;font-weight:700;width:100%}
-#result,#biosresult{white-space:pre-line;margin:10px 0 0;font-size:13px;color:var(--dim)}
+#result.done{color:var(--ok)}#result,#biosresult{white-space:pre-line;margin:10px 0 0;font-size:13px;color:var(--dim)}
 select{width:100%;margin:0 0 8px;padding:8px;background:var(--key);color:var(--text);border:1px solid var(--edge);border-radius:9px;font:inherit}
 #bioslist div{margin:6px 0;font-size:13px}#bioslist .ok{color:var(--ok)}#bioslist .no{color:var(--warn)}
 @media (orientation:portrait){#pad{grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto auto;padding:10px 8px 14px;gap:8px 6px}#dpad,#actions{width:min(calc(50vw - 11px),280px);height:min(calc(50vw - 11px),280px)}#lbtn{grid-column:1}#rbtn{grid-column:2}#dpad{grid-column:1;grid-row:2}#actions{grid-column:2;grid-row:2}#mid{grid-column:1/3;grid-row:3;flex-direction:row}#hint{grid-column:1/3;grid-row:4}}
@@ -216,11 +216,11 @@ $('gameMenu').addEventListener('click',function(){send({type:'gameMenu'})});
 $('pause').addEventListener('click',function(){send({type:state.paused?'resume':'pause'})});
 // Games panel: list, delete, upload.
 function size(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'}
-function load(){fetch(api('/roms')).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(render).catch(function(e){
+function load(){return fetch(api('/roms')).then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(render).catch(function(e){
  var l=$('list');l.innerHTML='';var d=document.createElement('div');d.className='empty';d.textContent='Cannot load the list: '+e.message;l.appendChild(d);l.appendChild(upForm);l.appendChild(biosForm)})}
 function renderBios(bios){var b=biosList;b.innerHTML='';Object.keys(bios||{}).forEach(function(kind){var s=bios[kind],d=document.createElement('div');
  d.className=s.ready?'ok':'no';d.textContent=(NAMES[kind]||kind)+': '+s.files.map(function(f){return f.name+(f.present?' \u2713':f.required?' missing':' (optional)')}).join(', ');b.appendChild(d)})}
-function render(data){var l=$('list');l.innerHTML='';renderBios(data.bios);
+function render(data){var l=$('list');l.innerHTML='';renderBios(data.bios);onCarList=data.games||{};
  var st=upForm.querySelector('#store');st.hidden=data.storage!==false;st.textContent='GameStation Game Storage is not running: the car keeps only about 120 MB of games for GameStation. Install or update it in the MGU Store for DS and CD games.';
  Object.keys(NAMES).forEach(function(kind){var games=(data.games||{})[kind]||[],h=document.createElement('div');h.className='sec';h.textContent=NAMES[kind]+' \\u00b7 '+games.length;l.appendChild(h);
   if(!games.length){var e=document.createElement('div');e.className='empty';e.textContent='No games yet.';l.appendChild(e)}
@@ -239,23 +239,40 @@ function post(path,file,progress,wait){return new Promise(function(ok,no){var x=
  x.onerror=function(){no(Error('Connection to the car lost. Keep this page open and the phone on the car\\'s Wi-Fi until the upload is done.'))};
  x.ontimeout=x.onerror;x.send(file)})}
 function mb(n){return (n/1048576).toFixed(n<10485760?1:0)+' MB'}
-function upload(file,kind,replace){var res=$('result'),t0=Date.now();res.textContent='Uploading\\u2026';
+// 0.19.2: clear feedback. After the last byte the car still checks and stores the game; success shows a tick,
+// empties the field and reloads the list. If the answer gets lost after a complete upload, the list says
+// whether the game arrived. A game already on the car is noticed before any byte is sent.
+var onCarList=null;
+function safeName(n){return String(n||'').replace(/[^a-zA-Z0-9_. ()\\-[\\]!&',+]/g,'_').replace(/^[.\\s]+/,'').slice(0,90).trim()}
+function onCar(kind,name){var s=safeName(name);return ((onCarList||{})[kind]||[]).some(function(g){return g.name===name||g.name===s})}
+function uploaded(file){var res=$('result');res.className='done';$('rom').value='';chosen($('rom'),'romname','Choose a game file');$('kind').hidden=true;return load()}
+function upload(file,kind,replace){var res=$('result'),t0=Date.now(),sent=false;res.className='';res.textContent='Uploading\\u2026';
  return post('/rom?platform='+kind+'&name='+encodeURIComponent(file.name)+(replace?'&replace=1':''),file,function(done,total){
+  if(done>=total){sent=true;res.textContent='Uploaded '+mb(total)+'. The car is checking and saving the game\\u2026';return}
   var s=(Date.now()-t0)/1000,rate=s>1?done/s:0;res.textContent='Uploading '+Math.floor(done*100/total)+' % ('+mb(done)+' of '+mb(total)+(rate&&done<total?', about '+Math.ceil((total-done)/rate/60)+' min left':'')+')'}).then(function(r){return r.text().then(function(t){
-  if(r.status===409&&!replace&&t.indexOf('already exists')>=0){if(confirm('A game with this name is already on the car. Replace it?'))return upload(file,kind,true);res.textContent='Not uploaded.';return}
-  if(!r.ok)throw Error(t);res.textContent=t;$('rom').value='';chosen($('rom'),'romname','Choose a game file');$('kind').hidden=true;load()})}).catch(function(e){res.textContent=e.message})}
+  if(r.status===409&&!replace&&t.indexOf('already exists')>=0){if(confirm(file.name+' is already on the car. Replace it?'))return upload(file,kind,true);res.textContent='Not uploaded: '+file.name+' is already on the car.';return}
+  if(!r.ok)throw Error(t);uploaded(file);res.textContent='\\u2713 '+t})}).catch(function(e){
+  // The answer can get lost (Wi-Fi, a locked phone) after every byte arrived: ask the car's list. A new game
+  // was not on the car before (checked first), so finding it there means it arrived.
+  if(replace&&!sent){res.className='';res.textContent=e.message;return}
+  return load().then(function(){if(onCar(kind,file.name)){uploaded(file);res.textContent='\\u2713 '+file.name+' is on the car. Pick it on the BMW screen.'}
+   else{res.className='';res.textContent=e.message}})})}
 function kindsOf(file){return file?EXT[(file.name.split('.').pop()||'').toLowerCase()]||[]:[]}
 // No accept filter (0.18.4): iOS refused to open the picker with the longer extension list of 0.18.0; the page checks the type.
 function chosen(input,label,empty){var f=input.files[0],l=$(label);l.textContent=f?f.name:empty;l.parentNode.className='pick'+(f?' chosen':'');return f}
 $('rom').addEventListener('change',function(){var file=chosen($('rom'),'romname','Choose a game file'),kinds=kindsOf(file),s=$('kind');s.innerHTML='';
- $('result').textContent=file&&!kinds.length?'Unsupported file type .'+(file.name.split('.').pop()||'')+'. '+romHint:romHint;
+ var there=file?kinds.filter(function(k){return onCar(k,file.name)}):[];$('result').className='';
+ $('result').textContent=file&&!kinds.length?'Unsupported file type .'+(file.name.split('.').pop()||'')+'. '+romHint:
+  there.length?file.name+' is already on the car ('+there.map(function(k){return NAMES[k]}).join(', ')+').':romHint;
  if(kinds.length>1){var o=document.createElement('option');o.value='';o.textContent='Which console is this disc for?';s.appendChild(o);
   kinds.forEach(function(k){var o=document.createElement('option');o.value=k;o.textContent=NAMES[k];s.appendChild(o)})}
  s.hidden=kinds.length<2});
 $('upload').addEventListener('submit',function(e){e.preventDefault();var file=$('rom').files[0];if(!file){$('result').textContent='Choose a game file first.';return}
  var kinds=kindsOf(file),kind=kinds.length>1?$('kind').value:kinds[0];
  if(!kinds.length){$('result').textContent='Unsupported file type .'+(file.name.split('.').pop()||'');return}
- if(!kind){$('result').textContent='Pick the console this disc image is for.';return}upload(file,kind,false)});
+ if(!kind){$('result').textContent='Pick the console this disc image is for.';return}
+ if(onCar(kind,file.name)){if(!confirm(file.name+' is already on the car. Upload it again and replace it?')){$('result').textContent='Not uploaded: '+file.name+' is already on the car.';return}upload(file,kind,true);return}
+ upload(file,kind,false)});
 // Several BIOS files at once (0.18.5), e.g. bios7.bin, bios9.bin and firmware.bin for the DS: one after another.
 // 0.18.6: every file gets its own line at once and a 60 s limit, so one stuck file no longer hides the others.
 function biosChosen(){var n=$('biosfile').files.length;chosen($('biosfile'),'biosname','Choose BIOS files');if(n>1)$('biosname').textContent=n+' files chosen'}

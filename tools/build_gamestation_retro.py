@@ -69,6 +69,11 @@ def check_glibc217(path):
     bad = sorted({m for m in re.findall(r'GLIBC_2\.(\d+)', dump) if int(m) > 17})
     if bad or 'GLIBCXX' in dump or 'CXXABI' in dump or 'libstdc++' in dump:
         raise SystemExit(f'{path}: needs glibc 2.{bad} or libstdc++')
+    # Symbols that glibc 2.34 moved from librt into libc: a newer host binds them to libc.so.6, where the
+    # MGU's glibc 2.27 does not have them (the DS core did not load in Retro Cores 0.7.0). compat.c has them.
+    moved = sorted(set(re.findall(r'\b(shm_open|shm_unlink|mq_\w+|aio_\w+|timer_\w+)\b', dump)))
+    if moved:
+        raise SystemExit(f'{path}: imports {moved}, which glibc 2.27 has only in librt')
 
 
 def build_gcc(args, work, selected):

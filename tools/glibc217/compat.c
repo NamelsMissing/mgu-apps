@@ -136,3 +136,23 @@ extern int __fxstatat(int, int, const char *, struct stat *, int);
 __asm__(".symver __fxstatat,__fxstatat@GLIBC_2.4");
 HIDDEN int fstatat(int d, const char *p, struct stat *b, int fl) { return __fxstatat(1, d, p, b, fl); }
 
+
+/* glibc 2.34 moved shm_open/shm_unlink from librt into libc. A core linked on a newer host then asks
+ * libc.so.6 for them, and the MGU's glibc 2.27 refuses to load it ("symbol shm_open version GLIBC_2.2.5
+ * not defined in file libc.so.6"). Defined here as glibc does it: a file in /dev/shm (melonDS). */
+HIDDEN int shm_open(const char *name, int oflag, mode_t mode)
+{
+    char path[280];
+    while (*name == '/') name++;
+    if (!*name || strchr(name, '/') || strlen(name) > 255) { errno = EINVAL; return -1; }
+    snprintf(path, sizeof path, "/dev/shm/%s", name);
+    return open(path, oflag | O_NOFOLLOW | O_CLOEXEC, mode);
+}
+HIDDEN int shm_unlink(const char *name)
+{
+    char path[280];
+    while (*name == '/') name++;
+    if (!*name || strchr(name, '/') || strlen(name) > 255) { errno = ENOENT; return -1; }
+    snprintf(path, sizeof path, "/dev/shm/%s", name);
+    return unlink(path);
+}

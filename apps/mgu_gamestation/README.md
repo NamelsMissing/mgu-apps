@@ -6,6 +6,12 @@ GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP 
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
 
+## New in 0.19.2: DS games start, clear upload feedback
+
+- **Nintendo DS games start on the car again.** GameStation Retro Cores 0.7.0's DS core did not load (`symbol shm_open version GLIBC_2.2.5 not defined in file libc.so.6`). **Retro Cores 0.7.1** fixes the core, see [its README](../../native/gamestation-retro/README.md). GameStation 0.19.2 requires it.
+- **Upload feedback.** After the last byte the page says that the car is checking and saving the game. Success shows a green tick, empties the file field and reloads the list. If the answer gets lost after the upload, the page asks the car's list whether the game arrived.
+- **Already on the car?** Choosing a file that is already on the car says so at once. Uploading it asks before replacing, so nothing is sent twice by mistake.
+
 ## New in 0.19.1: large games really fit
 
 - First vehicle test of 0.19.0: the upload through GameStation Game Storage ran at about 11 MB/s, but stopped at 410 MB, because the car also gives the system user `nobody` a 400 MB disk limit. **GameStation Game Storage 0.1.1** therefore runs as root without any capability and may write only to its games folder; root and the app group have no disk limit. GameStation 0.19.1 requires it.
