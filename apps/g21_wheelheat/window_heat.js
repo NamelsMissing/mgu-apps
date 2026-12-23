@@ -1,14 +1,18 @@
 'use strict';
 
 /**
- * Rear window (HHS) and windscreen (HFS) heating through the climate panel.
+ * Rear window heating (HHS) and windscreen defrost through the climate panel.
+ * (0.6.0-0.6.6 pressed the HFS key for an electrically heated windscreen;
+ * cars without one did nothing. 0.6.7 uses the defrost program, key 0x03:
+ * maximum air to the windscreen, available on every car.)
  *
  * IHKA_G05.prg (docs/sgbd-seat-heating.md, md5 818700eb...):
- *   status  22 D8DB  byte 5 STAT_KLIMA_VORN_PRG_HHS_EIN, byte 6 ..._HFS_EIN,
- *                    TAB_KLIMA_SCHEIBENHEIZUNG 0 AUS, 1 EIN, 2 getaktet, 255 invalid
- *   button  31 01 A126 TASTE AKTION  (TAB_TASTEN_KLIMA: 0x02 HHS, 0x1A HFS;
+ *   status  22 D8DB  byte 5 STAT_KLIMA_VORN_PRG_HHS_EIN (TAB_KLIMA_SCHEIBENHEIZUNG
+ *                    0 AUS, 1 EIN, 2 getaktet, 255 invalid), byte 7
+ *                    STAT_KLIMA_VORN_PRG_DEFROST_EIN (0 AUS, 1 EIN)
+ *   button  31 01 A126 TASTE AKTION  (TAB_TASTEN_KLIMA: 0x02 HHS, 0x03 ENTFROSTUNG;
  *                    AKTION 1 pressed, 0 released). The reply carries the key
- *                    states; byte 1 STAT_TASTE_HHS_EIN, byte 24 STAT_TASTE_HFS_EIN,
+ *                    states; byte 1 STAT_TASTE_HHS_EIN, byte 2 STAT_TASTE_ENTFROSTUNG_EIN,
  *                    2 = not installed.
  *
  * A press is a virtual button press: it TOGGLES the heater through the normal
@@ -19,7 +23,7 @@
  *
  * Byte positions and key codes: IHKA_G05.prg and IHKA_G11.prg have identical
  * RES_0xD8DB_D, TAB_KLIMA_SCHEIBENHEIZUNG and TAB_TASTEN_KLIMA, and the same
- * positions for STAT_TASTE_HHS_EIN (1) / STAT_TASTE_HFS_EIN (24) in
+ * positions for STAT_TASTE_HHS_EIN (1) / STAT_TASTE_ENTFROSTUNG_EIN (2) in
  * RES_0xA126_R (IHKA_G11 only lacks the six trailing reserve bytes). Before the
  * first press of a drive the app reads the IHKA identification (22 F150) and
  * works only with these two variants; IHKA_G09 and unknown variants are
@@ -35,7 +39,7 @@ const ROUTINE = 0xA126;
 const WINDOWS = {
     rear: { name: 'Rear window', key: 0x02, statusByte: 5, keyByte: 1,
         enable: 'rearWindowAuto', mins: 'rearWindowMins' },
-    front: { name: 'Windscreen', key: 0x1A, statusByte: 6, keyByte: 24,
+    front: { name: 'Windscreen defrost', key: 0x03, statusByte: 7, keyByte: 2,
         enable: 'frontWindowAuto', mins: 'frontWindowMins' },
 };
 const COLD_DWELL_MS = 15000;
@@ -48,10 +52,8 @@ const MAX_PRESSES = 2;
 const TRANSIENT_RE = /busy|TEMPORARILY_NOT_ACCEPTED|transport refused/i;
 const TRANSIENT_RETRY_MS = 2000;
 const MAX_TRANSIENT = 10;
-// A virtual key press that was never released keeps the key "held" in the
-// IHKA, and then the physical button does not work either. Held keys are
-// released before any other press; once per app start both keys are released
-// as a precaution (an earlier version could leave a key held).
+// A virtual key press whose release is not confirmed may leave the key "held"
+// in the IHKA. Such a key is released again before any other press.
 const RELEASE_RETRY_MS = 3000;
 
 /** Positive D8DB payload (after 62 D8 DB) -> { rear, front } with
@@ -97,7 +99,6 @@ class WindowHeat {
         this.coldSince = null;
         this.channels = {};
         this.held = new Set();
-        this.sweepDone = false;
         this.releaseAt = 0;
         this.reset(null);
     }
@@ -185,18 +186,11 @@ class WindowHeat {
             await this.stepChannel(id, ctx, stopAll);
         }
     }
-    /** Release held keys (and once per app start both keys) before anything
-     * else. Returns true when no key is held any more. */
+    /** Release keys whose release was not confirmed before anything else.
+     * Returns true when no key is held any more. */
     async releaseHeld(ctx) {
-        if (!this.io.release) return true;
-        const { now, cfg } = ctx;
-        if (!this.sweepDone && (cfg.rearWindowAuto || cfg.frontWindowAuto || this.held.size)) {
-            if (!(await this.ensureIdentity(now))) return this.identity.state === 'blocked';
-            this.sweepDone = true;
-            for (const w of Object.values(WINDOWS)) this.held.add(w.key);
-            this.sweeping = true;
-        }
-        if (!this.held.size) return true;
+        if (!this.io.release || !this.held.size) return true;
+        const { now } = ctx;
         if (now < this.releaseAt) return false;
         this.releaseAt = now + RELEASE_RETRY_MS;
         for (const key of Array.from(this.held)) {
@@ -204,17 +198,13 @@ class WindowHeat {
             const r = await this.io.release(key);
             if (r.ok) {
                 this.held.delete(key);
-                if (!this.sweeping) this.io.record('WINDOW KEY RELEASED', w.name + ' button released | ' + r.raw);
+                this.io.record('WINDOW KEY RELEASED', w.name + ' button released | ' + r.raw);
             } else if (TRANSIENT_RE.test(r.error || '')) {
                 this.releaseAt = now + TRANSIENT_RETRY_MS;
             } else {
                 this.io.record('WINDOW KEY HELD', w.name + ' button release not confirmed (' + (r.error || 'no reply') +
                     '); retry in ' + RELEASE_RETRY_MS / 1000 + ' s, no press meanwhile | ' + (r.raw || '-'));
             }
-        }
-        if (!this.held.size && this.sweeping) {
-            this.sweeping = false;
-            this.io.record('WINDOW KEYS', 'climate panel keys released at app start (precaution)');
         }
         return this.held.size === 0;
     }

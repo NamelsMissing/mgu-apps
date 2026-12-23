@@ -2,7 +2,7 @@
 
 **Status: Stable** · **Platform: BMW MGU / iDrive 7**
 
-Automatically control the seat, steering-wheel, rear-window and windscreen heating on a compatible BMW. The app also provides manual controls and a diagnostics view.
+Automatically control the seat, steering-wheel, rear-window heating and windscreen defrost on a compatible BMW. The app also provides manual controls and a diagnostics view.
 
 ## Features
 
@@ -11,7 +11,7 @@ Automatically control the seat, steering-wheel, rear-window and windscreen heati
 | Automatic heating | Starts a heating cycle when the saved settings and vehicle conditions allow it. |
 | Temperature settings | Choose when automatic heating should activate. |
 | Heating duration | Configure the heating period and repeat-cycle delay. |
-| Window heating | Rear window (default 6 min) and windscreen, if fitted (default 3 min), switched by the climate panel's own buttons (0.6.0). |
+| Window heating | Rear window heating (default 6 min) and windscreen defrost (air, default 3 min, since 0.6.7), switched by the climate panel's own buttons. |
 | Manual stop | Stop the app's active heating cycle. |
 | Diagnostics | View heating commands, ECU responses and session logs in a scrollable console. |
 
@@ -100,18 +100,20 @@ seat's heating setting is turned off. OFF requires fresh vehicle speed and an ac
 send OFF, shutdown depends on the module. Grot observed an approximately 120-second timeout at
 the driver's SMFA.
 
-## Rear window and windscreen heating (0.6.0)
+## Rear window heating and windscreen defrost
 
 Settings: **Rear window heating** / **Rear window duration** (default 6 min) and
-**Windscreen heating (if fitted)** / **Windscreen duration** (default 3 min). Both are off
+**Windscreen defrost (air)** / **Windscreen defrost duration** (default 3 min). Both are off
 until switched on and need **Automatic heating on cold startup**. They start in the same
 cold start as the seats and wheel (temperature limit, parking time, start window).
 
 How it works (IHKA_G05.prg / IHKA_G11.prg, address `0x78`):
 
-- Status: `22 D8DB` byte 5 (`STAT_KLIMA_VORN_PRG_HHS_EIN`) and byte 6 (`..._HFS_EIN`):
-  0 off, 1 on, 2 pulsed, 255 invalid.
-- Switching: routine `31 01 A126` (`TASTEN_KLIMA_BT`) with key `0x02` (HHS) or `0x1A` (HFS):
+- Status: `22 D8DB` byte 5 (`STAT_KLIMA_VORN_PRG_HHS_EIN`: 0 off, 1 on, 2 pulsed, 255 invalid)
+  and byte 7 (`STAT_KLIMA_VORN_PRG_DEFROST_EIN`: 0 off, 1 on).
+- Switching: routine `31 01 A126` (`TASTEN_KLIMA_BT`) with key `0x02` (HHS) or `0x03`
+  (`ENTFROSTUNG`, defrost program). Until 0.6.6 the windscreen option pressed `0x1A`, the
+  heated-windscreen key; on cars without an electrically heated windscreen nothing happened:
   first *pressed* (1), then always *released* (0). This is a virtual press of the climate
   panel button, so it **toggles** the heater through the normal vehicle logic and the
   physical buttons keep working.
@@ -121,8 +123,8 @@ How it works (IHKA_G05.prg / IHKA_G11.prg, address `0x78`):
   notices it (status read every 30 s) and does not press again.
 - The timer runs in the app. When it ends, or on **STOP**, the app reads the status and presses
   once more to switch off. The vehicle may also switch the heaters off by itself earlier.
-- If the press reply reports the windscreen button as *not installed*, the windscreen is
-  skipped for that drive.
+- If the press reply reports the defrost button as *not installed*, it is skipped for that drive.
+- If the IHKA does not confirm a key release, the release is repeated before any other press.
 - Only IHKA_G05 (index `0F2830`) and IHKA_G11 (`0F21B0`, G30/G11; identical tables, 0.6.3) are used:
   the app reads `22 F150` once per drive before the first press. Other variants (IHKA_G09, unknown)
   are skipped, because their status bytes and button codes are not verified.

@@ -227,13 +227,13 @@
     },
     {
       "key": "frontWindowAuto",
-      "label": "Windscreen heating (if fitted)",
+      "label": "Windscreen defrost (air)",
       "type": "bool",
       "default": false
     },
     {
       "key": "frontWindowMins",
-      "label": "Windscreen duration",
+      "label": "Windscreen defrost duration",
       "type": "number",
       "unit": "min",
       "default": 3,
