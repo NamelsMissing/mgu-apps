@@ -74,7 +74,7 @@
       "id": "g21_wheelheat",
       "kind": "app",
       "title": "Heating Comfort",
-      "version": "0.6.6",
+      "version": "0.6.7",
       "path": "apps/g21_wheelheat",
       "icon": "icon.png",
       "mguHmi": [

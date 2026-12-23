@@ -1,5 +1,11 @@
 # Heating Comfort changelog
 
+## 0.6.7
+
+- **Windscreen now means defrost (air).** The option pressed the climate panel's heated-windscreen key (`0x1A`, HFS). Cars without an electrically heated windscreen, like the G21 in the logs of 22 and 23 December, accepted the press and did nothing (`WINDOW START FAILED Windscreen: still OFF after 2 button presses`). The setting **Windscreen defrost (air)** now presses the defrost key (`0x03`, `ENTFROSTUNG`) and reads its state from `D8DB` byte 7 (`STAT_KLIMA_VORN_PRG_DEFROST_EIN`), identical in IHKA_G05 and IHKA_G11. Same rules as before: press only after a fresh read showing the opposite state, app timer (default 3 min), OFF by a second press.
+- The precautionary release of both keys at every app start (0.6.6) is removed. The logs showed every release confirmed by the IHKA; a release is repeated only when it was not confirmed.
+- Rear window on 23 December: the IHKA reported it OFF at 11:58:20, 27 s before the app timer, so the app pressed nothing more (`WINDOW MANUAL OFF`). No held key was found in the logs.
+
 ## 0.6.6
 
 - Fix (report of 23 December: rear window stayed ON and could be switched off neither with the button nor in the app): the app presses the climate panel key virtually (`31 01 A126`, press then release). The release was sent only once and never checked; if it got lost, the key stayed *held* in the IHKA and the physical button no longer worked either. The release is now repeated up to three times until the IHKA confirms it; a still unconfirmed release is retried every 3 s and blocks every further press (`WINDOW KEY HELD` / `WINDOW KEY RELEASED`). As a precaution both keys (rear window, windscreen) are released once at every app start when window heating is enabled, which also frees a key left held by 0.6.0–0.6.5.
