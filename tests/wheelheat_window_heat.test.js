@@ -202,3 +202,77 @@ test('identity index decoding', () => {
     assert.equal(W.acceptRead(0xF150)([0x62, 0xF1, 0x50, 0x0F]), true);
     assert.equal(W.acceptRead(0xF150)([0x62, 0xD8, 0xDB, 0]), false);
 });
+
+// --- 23 December: rear window stayed ON, button dead; windscreen never ON ----
+
+function releasingCar(opts = {}) {
+    const io = car(opts);
+    io.releases = [];
+    io.releaseFails = opts.releaseFails || 0;
+    io.release = async key => {
+        io.releases.push(key);
+        if (io.releaseFails > 0) { io.releaseFails--; return { ok: false, error: 'No ECU response (timeout)', raw: 'release Timeout' }; }
+        return { ok: true, raw: 'release 71 01 A1 26' };
+    };
+    return io;
+}
+
+test('both keys are released once at app start before any press', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: T0 });
+    const io = releasingCar();
+    await run(t, io, { seconds: 30 });
+    assert.deepEqual(io.releases, [0x02, 0x1A]);
+    assert.deepEqual(io.presses, [0x02, 0x1A]);
+    assert.equal(io.state.rear, 1);
+});
+
+test('an unconfirmed key release blocks every further press until a release is confirmed', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: T0 });
+    const io = releasingCar();
+    const press = io.press;
+    let first = true;
+    io.press = async (key, mode) => {
+        const r = await press(key, mode);
+        if (first) { first = false; io.releaseFails = 2; return Object.assign(r, { releaseOk: false }); }
+        return r;
+    };
+    await run(t, io, { seconds: 40 });
+    assert(io.events.some(e => /^WINDOW KEY HELD Rear window button release not confirmed after the press/.test(e)));
+    assert(io.events.some(e => /^WINDOW KEY RELEASED Rear window/.test(e)));
+    // The windscreen is pressed only after the rear key is released again.
+    const heldAt = io.releases.length;
+    assert(heldAt >= 5, 'start sweep + retries until confirmed');
+    assert.deepEqual(io.presses, [0x02, 0x1A]);
+    assert.equal(io.state.front, 1);
+});
+
+test('a busy diagnostic channel does not use up the windscreen press attempts', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: T0 });
+    const io = car();
+    const press = io.press;
+    let busy = 3;
+    io.press = async (key, mode) => {
+        if (key === 0x1A && busy-- > 0) return { ok: false, error: 'diagnostic channel busy' };
+        return press(key, mode);
+    };
+    await run(t, io, { seconds: 40 });
+    assert.equal(io.state.front, 1, 'windscreen ON after the channel was free again');
+    assert(!io.events.some(e => /WINDOW START FAILED/.test(e)));
+});
+
+test('the OFF press is sent as OFF (allowed after AutoHeat was disabled)', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: T0 });
+    const io = car();
+    const modes = [];
+    const press = io.press;
+    io.press = async (key, mode) => { modes.push(mode && mode.off); return press(key, mode); };
+    const wh = new W.WindowHeat(io);
+    for (let s = 0; s <= 60; s++) {
+        const now = T0 + s * 1000;
+        t.mock.timers.setTime(now);
+        await wh.step({ now, ignition: T0, vehicleOn: true, startAllowed: true, mayContinue: true,
+            tempC: 2, tempAt: now, cfg: Object.assign({}, CFG, { autoEnabled: s < 30 }) });
+    }
+    assert.deepEqual([io.state.rear, io.state.front], [0, 0], 'both OFF after AutoHeat was switched off');
+    assert.deepEqual(modes, [false, false, true, true]);
+});

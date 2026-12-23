@@ -81,7 +81,8 @@ mgu.run({
         const windows = new W.WindowHeat({
             readIdentity: () => ctl.readIhkaIdentity(),
             readStatus: () => ctl.readIhkaStatus(),
-            press: key => ctl.pressIhkaKey(key),
+            press: (key, opts) => ctl.pressIhkaKey(key, opts),
+            release: key => ctl.releaseIhkaKey(key),
             record: (kind, message) => record(kind, message),
         });
         let firstUiAt = 0, uiOpenCount = 0, cancelGeneration = 0;

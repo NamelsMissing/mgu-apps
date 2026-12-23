@@ -1,5 +1,12 @@
 # Heating Comfort changelog
 
+## 0.6.6
+
+- Fix (report of 23 December: rear window stayed ON and could be switched off neither with the button nor in the app): the app presses the climate panel key virtually (`31 01 A126`, press then release). The release was sent only once and never checked; if it got lost, the key stayed *held* in the IHKA and the physical button no longer worked either. The release is now repeated up to three times until the IHKA confirms it; a still unconfirmed release is retried every 3 s and blocks every further press (`WINDOW KEY HELD` / `WINDOW KEY RELEASED`). As a precaution both keys (rear window, windscreen) are released once at every app start when window heating is enabled, which also frees a key left held by 0.6.0–0.6.5.
+- Fix: switching OFF is always allowed. Before, the OFF press was refused once *Automatic heating* had been turned off in Settings, so disabling it left the window ON.
+- Fix (windscreen did not switch ON): a press refused because the diagnostic channel was busy (seat or steering-wheel command at the same moment) counted as one of the two press attempts, so the windscreen could be given up for the drive without any press reaching the car. A busy channel is now retried and no longer counts.
+- The `WINDOW PRESS` log line starts with the release result, because the line is capped and the long press reply used to hide it.
+
 ## 0.6.5
 
 - The settings **Experimental SMFA driver heating** and **Experimental SMBF passenger heating** are gone. Seat modules are detected and used automatically: **Driver seat heating** and **Passenger seat heating** heat through SMFA/SMBF whenever detection finds a verified seat module (FAS_G11/BFS_G11 with 2-circuit heating, BDC_G05 or BDC_G11 not driving the seat itself). All safety checks stay: live identity and coding, a fresh OFF reading before the first ON, no write over a level set by hand. Turning a seat's heating setting off sends OFF for an app-owned activation. If a seat module is installed but a condition is missing, the Comfort tab and the `SKIP` line name it (`SMFA: …`, `SMBF: …`). The route label no longer says *read-only*.

@@ -924,7 +924,9 @@ test('G21: rear window and windscreen switch ON by IHKA button and OFF after the
     await app.tick(60000);
     assert.equal(heat[0x02], 1, 'rear window ON');
     assert.equal(heat[0x1A], 1, 'windscreen ON');
-    assert.deepEqual(presses, [[0x02, 1], [0x02, 0], [0x1A, 1], [0x1A, 0]], 'press and release each');
+    assert.deepEqual(presses, [[0x02, 0], [0x1A, 0], [0x02, 1], [0x02, 0], [0x1A, 1], [0x1A, 0]],
+        'precautionary release of both keys at app start, then press and release each');
+    assert(app.kinds('WINDOW KEYS').some(e => /released at app start/.test(e.message)));
     assert(app.kinds('WINDOW ON').length === 2);
     assert.match(app.screen().join('\n'), /Rear window[\s\S]*ON \(app timer\)/);
     await app.tick(150000);
@@ -932,7 +934,7 @@ test('G21: rear window and windscreen switch ON by IHKA button and OFF after the
     assert.equal(heat[0x02], 1);
     await app.tick(200000);
     assert.equal(heat[0x02], 0, 'rear window OFF after 6 min');
-    assert.equal(presses.length, 8);
+    assert.equal(presses.length, 10);
     assert.equal(app.writes().filter(w => w.sid === 0x2E).length, 0, 'no BDC write');
 });
 
@@ -1029,4 +1031,29 @@ test('window heating is skipped on an unverified IHKA variant (IHKA_G09) without
     assert.equal(routines, 0);
     assert(app.kinds('WINDOW SKIP').some(e => /IHKA IHKA_G09 \(0F2838\) is not IHKA_G05 \/ IHKA_G11/.test(e.message)));
     assert.match(app.screen().join('\n'), /Rear window[\s\S]*IHKA IHKA_G09 not verified/);
+});
+
+test('23 December: a lost key release is repeated until the IHKA confirms it', async t => {
+    withTimers(t);
+    const heat = { 0x02: 0, 0x1A: 0 };
+    const sent = [];
+    let dropReleases = 0;
+    const car = Object.assign({}, G21, {
+        '78:d8db': () => pos(0xD8DB, ...Array.from({ length: 28 }, (_, i) => i === 5 ? heat[0x02] : i === 6 ? heat[0x1A] : 0)),
+        routine(addr, data) {
+            sent.push(data.slice(3));
+            if (data[4] === 1) { heat[data[3]] = heat[data[3]] ? 0 : 1; dropReleases = 2; }
+            else if (dropReleases > 0) { dropReleases--; return null; }
+            return [0x71, 0x01, 0xA1, 0x26, ...new Array(41).fill(0)];
+        },
+    });
+    const app = boot(t, car, { wheelAuto: false, seatDriver: false, seatPassenger: false,
+        rearWindowAuto: true, rearWindowMins: 6, frontWindowAuto: false });
+    await app.drive(93);
+    await app.tick(60000);
+    assert.equal(heat[0x02], 1);
+    const afterPress = sent.slice(sent.findIndex(k => k[1] === 1));
+    assert.deepEqual(afterPress, [[0x02, 1], [0x02, 0], [0x02, 0], [0x02, 0]], 'two lost releases, third confirmed');
+    assert(app.kinds('WINDOW PRESS').some(e => /\(3 attempts\)/.test(e.message)));
+    assert.equal(app.kinds('WINDOW KEY HELD').length, 0);
 });
