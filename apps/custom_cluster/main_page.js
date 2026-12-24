@@ -12,13 +12,14 @@
  */
 const L = require('./layout_panels.js');
 const D = require('./sixwb_dials.js');
-const { PANEL_TEST_MS } = require('./cluster_layers.js');
+const { PANEL_TEST_MS, centreModeOf } = require('./cluster_layers.js');
+const F = require('./fseries_dials.js');
 
 const KW = 1920, KH = 720;
 const MINI = { x: 24, y: 52, w: 1056, h: 396 };        // 1920x720 at 0.55
 const S = MINI.w / KW;
 const NAMES = { cockpit: 'Live Cockpit', stock: 'BMW original', sixwb: 'BMW 6WB', oem: 'G21 OEM-style', g80: 'G80-inspired',
-    sport: 'M Sport', classic: 'Classic', minimal: 'Minimal digital' };
+    sport: 'M Sport', classic: 'Classic', minimal: 'Minimal digital', fseries: 'Round dials + animation' };
 const GREEN = '#2fd27a', MAGENTA = '#ff4fc3';
 
 const kx = (x) => MINI.x + x * S, ky = (y) => MINI.y + y * S;
@@ -29,7 +30,18 @@ function drawMiniature(cv, t, m) {
     cv.roundRect(MINI.x, MINI.y, MINI.w, MINI.h, 18, '#000000');
     // The map (Google Maps / Waze app, BMW map, lyrics) and BMW's bottom strip.
     const covered = layout !== 'stock' && m.cover !== false;
-    const win = covered ? (m.centreView === 'closed' ? null : L.MAP_WINDOW) : { x: 416, y: 0, w: 1088, h: 600, r: 0 };
+    const centre = layout === 'stock' ? 'map' : centreModeOf({ layout, centreView: m.centreView });
+    const win = covered ? (centre === 'map' ? L.MAP_WINDOW : null) : { x: 416, y: 0, w: 1088, h: 600, r: 0 };
+    if (layout !== 'stock' && centre === 'animation') {
+        // The centre animation: glow in the instrument colour, the picture standing on the bottom edge.
+        const c = F.CENTRE, px = c.x + (c.w - c.picW) / 2;
+        cv.gradientRect(kx(c.x), ky(c.y + 120), c.w * S, (c.h - 120) * S, [[0, '#00000000'], [0.6, accentHex + '40'], [1, accentHex + '18']]);
+        cv.strokeRoundRect(kx(px), ky(c.y + c.h - c.picH), c.picW * S, c.picH * S, 10, 1, accentHex + '60');
+        const ci = m.centre || {};
+        cv.text('CENTRE ANIMATION', kx(960), ky(300), 17, '#e8eef4', { align: 'center', font: 'bold', spacing: 1.2, literal: true });
+        cv.text(String(ci.loading ? 'loading GIF ...' : ci.status || 'not loaded').slice(0, 44), kx(960), ky(300) + 22, 13, '#9fb2c4', { align: 'center', literal: true });
+        if (ci.error) cv.text(String(ci.error).slice(0, 46), kx(960), ky(300) + 40, 12, '#ffb35a', { align: 'center', literal: true });
+    }
     if (win) {
         cv.gradientRect(kx(win.x), ky(win.y) + (win.y ? 0 : 6), win.w * S, win.h * S - (win.y ? 0 : 6), [[0, '#1b2b3a'], [1, '#0b131a']]);
         for (let i = 1; i < 6; i++) if (i * 100 > win.y && i * 100 < win.y + win.h) cv.fillRect(kx(win.x), ky(i * 100), win.w * S, 1, '#ffffff10');
@@ -51,8 +63,26 @@ function drawMiniature(cv, t, m) {
         cv.text('layout and needle sweep follow', kx(960), ky(300) + 28, 16, '#f0b9dc', { align: 'center', literal: true });
         return;
     }
+    if (layout === 'fseries') {
+        F.dialsFor(m.rpm).forEach((dial) => {
+            const size = F.FACE_DRAW * S, x = kx(dial.cx) - size / 2, y = ky(dial.cy) - size / 2;
+            F.paintFace(L.scaled(cv, size / F.FACE_TEX, x, y), dial, accentHex);
+            const v = m.data[dial.key], f = typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.max(0, Math.min(1, v / dial.max)) : 0;
+            const a = (F.A0 + (F.A1 - F.A0) * f) * Math.PI / 180, r = size * 0.39;
+            if (f > 0.003) cv.arc(kx(dial.cx), ky(dial.cy), r - 2, r + 1, F.A0, F.A0 + (F.A1 - F.A0) * f, accentHex);
+            cv.line(kx(dial.cx), ky(dial.cy), kx(dial.cx) + Math.sin(a) * r, ky(dial.cy) - Math.cos(a) * r, 3, '#ff4520');
+            cv.circle(kx(dial.cx), ky(dial.cy), 6, '#1b222c');
+            const rw = F.READ_DRAW_W * S;
+            F.paintReadout(L.scaled(cv, rw / F.READ_W, kx(dial.cx) - rw / 2, ky(dial.cy + 18)), dial, m.data, accentHex);
+        });
+        F.SMALL.forEach((g) => {
+            const size = F.SMALL_TEX * S;
+            F.paintSmall(L.scaled(cv, size / F.SMALL_TEX, kx(g.cx) - size / 2, ky(g.cy) - size / 2), g, m.data, { tankLitres: m.tankLitres }, accentHex);
+        });
+        return;
+    }
     if (layout === 'sixwb') {
-        D.POSITIONS.forEach((pos) => {
+        D.positionsFor(m.rpm).forEach((pos) => {
             const x = kx(pos.x), y = ky(pos.y), size = D.DRAW_SIZE * S, cx = x + size / 2, cy = y + size / 2;
             D.paintFace(L.scaled(cv, size / D.SIZE, x, y), pos, accentHex, m.sixwbTheme);
             const v = m.data[pos.key], f = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v / pos.max)) : 0;
@@ -63,7 +93,7 @@ function drawMiniature(cv, t, m) {
         return;
     }
     const b = { dx: 90, dy: 118, w: 204, h: 122 };
-    L.SIDES.forEach((side) => {
+    L.sidesFor(m.rpm).forEach((side) => {
         const x = kx(side.x), y = ky(side.y), size = L.DRAW * S;
         L.paintFace(L.scaled(cv, size / L.U, x, y), layout, side, accentHex);
         const v = m.data[side.key];
@@ -122,7 +152,8 @@ function renderMainPage(cv, t, G, m) {
     else if (intro) { line = 'Start-up intro, then layout'; color = MAGENTA; }
     else if (inKombi && st.autoRun) { line = st.parked ? 'Shown automatically while parked' : 'Shown while driving'; color = GREEN; }
     else if (inKombi) { line = 'Test active · ' + st.secondsLeft + ' s left'; color = GREEN; }
-    else if (st.autoMode === 'parked') line = 'Automatic: ' + String(st.autoReason || 'waiting for P');
+    else if (st.quarantine) { line = 'Kept off by cluster-render until next ignition'; color = t.warn; }
+    else if (st.autoMode === 'parked' || st.autoMode === 'always') line = 'Automatic: ' + String(st.autoReason || 'waiting for P');
     cv.text(String(line).slice(0, 42), X + 18, 266, 21, color, { font: inKombi ? 'bold' : undefined });
     if (inKombi && !st.autoRun && !intro) {
         cv.roundRect(X + 18, 286, W - 36, 8, 4, '#1b222c');
@@ -132,15 +163,20 @@ function renderMainPage(cv, t, G, m) {
 
     // Card 3: look & behaviour.
     card(cv, t, X, 334, W, 124, 'INSTRUMENTS');
-    cv.text('Colour', X + 18, 388, 18, t.dim);
-    cv.text(m.accentHex.toUpperCase(), X + W - 76, 388, 18, t.text, { align: 'right', literal: true });
-    cv.roundRect(X + W - 64, 372, 46, 20, 8, m.accentHex);
+    cv.text('Colour', X + 18, 380, 17, t.dim);
+    cv.text(m.accentHex.toUpperCase(), X + W - 76, 380, 17, t.text, { align: 'right', literal: true });
+    cv.roundRect(X + W - 64, 365, 46, 18, 8, m.accentHex);
     const src = m.colorSource || ['Colour source', '-'];
-    row(cv, t, X + 18, 415, src[0], src[1]);
-    row(cv, t, X + 18, 442, 'KOMBI', m.autoMode || '-');
+    row(cv, t, X + 18, 403, src[0], src[1]);
+    row(cv, t, X + 18, 426, 'KOMBI', m.autoMode || '-');
+    const scale = m.rpm || {};
+    row(cv, t, X + 18, 449, 'Rev counter', scale.max ? '0-' + scale.max + ' (' + scale.name + (scale.source === 'learned' ? ', learned' : '') + ')' : '-');
 
-    cv.text('Renderer ' + (st.ready ? 'connected' : 'offline') + '  ·  slot ' + String(st.panelTargetState || '-').slice(0, 30),
-        MINI.x, 490, 16, st.ready ? t.dim : t.warn);
+    const ci = m.centre || {};
+    cv.text('Renderer ' + (st.ready ? 'connected' : 'offline') + '  ·  slot ' + String(st.panelTargetState || '-').slice(0, 24) +
+        (st.vehicleHold ? '  ·  car ' + String(st.vehicleState || '') : '') +
+        (ci.notice ? '  ·  ' + String(ci.notice).slice(0, 40) : ''),
+        MINI.x, 490, 16, st.ready && !st.vehicleHold ? t.dim : t.warn);
     cv.text(st.drivingAllowed ? 'Also while driving: BMW returns when speed data is late. Warning lights stay visible.' :
         'Parked only (P, stopped, fresh data). BMW indicators stay visible.', X + W, 490, 16, t.warn, { align: 'right' });
     return cv;

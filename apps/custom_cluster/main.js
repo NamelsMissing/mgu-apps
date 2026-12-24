@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Custom Cluster 0.8.1 - KOMBI-only test control and lightweight main status page.
+ * Custom Cluster 0.9.0 - KOMBI-only test control and lightweight main status page.
  * Stock is the default. Real values only can reach cluster-render; emulator
  * and demo values stay exclusively on the centre-screen preview.
  */
@@ -15,7 +15,10 @@ const { LiveLog } = require('./live_log.js');
 const { renderMainPage } = require('./main_page.js');
 const DRIVE_NAMES = { comfort: 'Comfort', sport: 'Sport', eco: 'ECO PRO', adaptive: 'Adaptive', unknown: 'unknown', unavailable: 'not available' };
 const { BackgroundStatus } = require('./background_status.js');
-
+const { CentreMedia } = require('./centre_media.js');
+const { resolveRpm, RpmLearner } = require('./rpm_scale.js');
+const CENTRE_VIEWS = ['auto', 'map', 'animation', 'closed'];
+const RPM_DEFAULT = { sixwb: 5000, fseries: 5000 };   // the layouts' own diesel scale; others 6000
 function ageText(age) { return age == null ? 'no sample' : age + 's old'; }
 function testSummary(st) {
     return 'selector=' + (st.gearLabel || st.gearPosition || '?') +
@@ -62,6 +65,11 @@ mgu.run({
                 saveTxt('automatic after KOMBI release');
         });
         const waze = new WazeControl(log);
+        // 0.9.0: rev-counter scale learned once (diesel / petrol), centre animation (GIF).
+        const rpmLearner = new RpmLearner(ctx.dataDir, log);
+        const media = new CentreMedia({ dataDir: ctx.dataDir, log });
+        let mediaEntry = null, mediaLoading = false, mediaWanted = '', mediaNotice = '';
+        cluster.setCentreSource(() => mediaEntry);
         const background = new BackgroundStatus({ dir: ctx.dataDir, file: 'custom-cluster-background.json',
             version: (ctx.spec && ctx.spec.version) || '', startReason: ctx.app && ctx.app.startReason });
         let qrReport = null, qrPage = 0, qrMatrix = null, qrError = '', qrNotice = '';
@@ -134,6 +142,36 @@ mgu.run({
             if (name === 'MAIN' && visible) showPage('MAIN');
         });
 
+        function rpmScale() {
+            return resolveRpm(settings.get('rpmScale'), rpmLearner.max, RPM_DEFAULT[settings.get('layout')] || 6000);
+        }
+        function centreView() {
+            const v = settings.get('centreView');
+            return CENTRE_VIEWS.indexOf(v) >= 0 ? v : 'auto';
+        }
+        /** Is the centre animation in use with the current settings? */
+        function centreWanted() {
+            const v = centreView(), layout = settings.get('layout');
+            return layout !== 'stock' && (v === 'animation' || (v === 'auto' && layout === 'fseries'));
+        }
+        /** Decode the chosen GIF off the 250 ms loop; the KOMBI layer picks it up when ready. */
+        function loadMedia(why) {
+            if (!centreWanted()) { mediaWanted = ''; return; }
+            const want = String(settings.get('centreAnim') || 'own') + '|' + (settings.get('centreRotate') ? media.rotation : 0);
+            if (mediaLoading || (mediaEntry && want === mediaWanted && why !== 'usb')) return;
+            mediaLoading = true;
+            setTimeout(() => {
+                try {
+                    mediaEntry = media.load(String(settings.get('centreAnim') || 'own'), !!settings.get('centreRotate'));
+                    mediaWanted = want;
+                    mediaNotice = media.error ? 'Centre: ' + media.error : '';
+                    journal.write('CENTRE ' + media.status + (media.error ? ' | ' + media.error : '') + ' (' + why + ')');
+                } catch (e) {
+                    mediaNotice = 'Centre animation failed: ' + String(e && e.message || e);
+                    journal.write('CENTRE FAILED ' + mediaNotice);
+                } finally { mediaLoading = false; }
+            }, 50);
+        }
         function syncSettings() {
             cluster.settings({ layout: settings.get('layout'), accent: settings.get('accent'),
                 sixwbTheme: settings.get('sixwbTheme'), sixwbColorSource: settings.get('sixwbColorSource'),
@@ -149,11 +187,17 @@ mgu.run({
                 ambient10: settings.get('ambient10'), ambient11: settings.get('ambient11'), ambient12: settings.get('ambient12'),
                 gearDisplay: ['selector', 'gear_estimate'].indexOf(settings.get('gearDisplay')) >= 0 ? settings.get('gearDisplay') : 'gear',
                 coverOriginal: settings.get('coverOriginal') !== false,
-                centreView: settings.get('centreView') === 'closed' ? 'closed' : 'map',
+                centreView: centreView(),
+                centreMotion: ['always', 'hide'].indexOf(settings.get('centreMotion')) >= 0 ? settings.get('centreMotion') : 'parked',
+                centreAnim: String(settings.get('centreAnim') || 'own'),
+                centreGlow: settings.get('centreGlow') !== false,
+                tankLitres: Number(settings.get('tankLitres')) || 59,
+                rpm: rpmScale(),
                 intro: 'off', // 0.7.2: disabled after the KOMBI restart in 0.7.1
                 needleSweep: settings.get('needleSweep') !== false,
                 panelTestMode: 'selected_layout', panelTarget: 'panel' });
             waze.setChoice(settings.get('wazeMap'));
+            loadMedia('settings');
         }
         syncSettings();
         settings.onChange(() => {
@@ -167,7 +211,27 @@ mgu.run({
         });
         // Preview data may be demo/emulator values; only real ones reach the cluster.
         let previewData = null;
-        car.onSample((d) => { previewData = d; if (!d.demo) cluster.sample(d); });
+        car.onSample((d) => {
+            previewData = d;
+            if (d.demo) return;
+            // A petrol engine seen above 5300 rpm switches the automatic rev-counter scale (once, saved).
+            if (rpmLearner.feed(d.rpm) && settings.get('rpmScale') !== 'diesel' && settings.get('rpmScale') !== 'petrol' &&
+                settings.get('rpmScale') !== 'high') syncSettings();
+            cluster.sample(d);
+        });
+        if (ctx.signals && typeof ctx.signals.watch === 'function') {
+            // Switch-off guard: no new layout while the car switches on/off, release at switch-off (read-only).
+            Promise.resolve().then(() => ctx.signals.watch('de.bmw.infrastructure.VehicleCondition', '1', {
+                VehicleCondition: (value) => cluster.setVehicleState(value),
+            }, log)).catch((e) => log.warn('Vehicle state: ' + (e && e.message || e)));
+            // Fuel for the small gauge of the round-dial layout: litres, 255 = no value (read-only).
+            Promise.resolve().then(() => ctx.signals.watch('de.bmw.infotainment.KombiIF', '1', {
+                statusRangeTankStatus: (value) => {
+                    const f = value && value.fluidLevelFuelTank;
+                    cluster.setFuel(typeof f === 'number' && f >= 0 && f < 255 ? f : null);
+                },
+            }, log, { pollMs: 10000 })).catch((e) => log.warn('Fuel level: ' + (e && e.message || e)));
+        }
         // Driving mode (read-only FES) for colour "Follow driving mode". Optional:
         // without it the colour stays Comfort.
         // Ambient light colour slot (read-only) for colour "Follow ambient lighting".
@@ -329,7 +393,20 @@ mgu.run({
             }
         }
 
+        // GIFs on a USB stick are copied into the app once (folder custom_cluster), then played.
+        let lastUsbScan = 0, wasShown = false;
         const cleanup = setInterval(() => {
+            const tickNow = Date.now();
+            if (centreWanted() && settings.get('centreAnim') === 'own' && tickNow - lastUsbScan >= 20000) {
+                lastUsbScan = tickNow;
+                try {
+                    const n = media.importUsb();
+                    if (n) { mediaNotice = n + ' GIF(s) copied from USB'; loadMedia('usb'); }
+                } catch (e) { log.warn('USB GIF import: ' + (e && e.message || e)); }
+            }
+            const shownNow = cluster.status().panelActive;
+            if (wasShown && !shownNow && settings.get('centreRotate') && centreWanted()) { media.next(); loadMedia('next GIF'); }
+            wasShown = shownNow;
             if (clearArmedUntil && Date.now() >= clearArmedUntil) {
                 clearArmedUntil = 0;
                 qrNotice = 'Delete confirmation expired; no logs removed.';
@@ -359,6 +436,13 @@ mgu.run({
             journal.write('App process closing');
             clearInterval(cleanup); cluster.close();
         });
+        // MainApp's shutdown: release our KOMBI layers first, so nothing is left for a replay.
+        if (typeof ctx.onShutdown === 'function') ctx.onShutdown(() => new Promise((resolve) => {
+            journal.write('Shutdown requested: releasing KOMBI layers');
+            clearInterval(cleanup);
+            try { cluster.close(); } catch (_) {}
+            setTimeout(resolve, 300);
+        }));
 
         function renderLiveLogs(target) {
             const t = ctx.theme();
@@ -441,7 +525,10 @@ mgu.run({
                 journal.error ? t.warn : t.dim);
             cv.text('Save TXT: ' + (txtPaths.length ? txtPaths.join(' | ') : (txtError || txtReason)).slice(-115),
                 48, 363, 15, txtError ? t.warn : t.text);
-            cv.text('Restore: ' + (current.recoveryState || '-').slice(0, 107),
+            cv.text('Restore: ' + (current.recoveryState || '-').slice(0, 50) +
+                ' | Vehicle: ' + current.vehicleState + (current.quarantine ? ' | QUARANTINE ' + current.quarantine.slice(0, 30) : '') +
+                ' | Centre: ' + (current.centreShown ? current.centreName.slice(0, 24) + ' ' + current.centrePlay : current.centreMode) +
+                (current.centreError ? ' ' + current.centreError.slice(0, 30) : ''),
                 48, 384, 15, t.warn);
             cv.text('Renderer slot reports (read-only):', 48, 405, 17, t.text);
             if (!statusLines.length)
@@ -466,8 +553,11 @@ mgu.run({
                     sixwbTheme:settings.get('sixwbTheme'),sixwbColorSource:settings.get('sixwbColorSource')};
                 for(let n=1;n<=12;n++)activeOptions['ambient'+n]=settings.get('ambient'+n);
                 const color=colorHex(layout==='sixwb'?resolve6WBColor(activeOptions,Date.now()):resolveColor(activeOptions,Date.now()));
-                const data=Object.assign({},previewData||{},{gearMode:settings.get('gearDisplay')});
-                renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Maps app: '+waze.status,cover:settings.get('coverOriginal')!==false,centreView:settings.get('centreView'),
+                const data=Object.assign({},previewData||{},{gearMode:settings.get('gearDisplay'),driveMode:st.driveMode,
+                    fuelL:previewData&&previewData.demo?42:cluster.extra.fuelL});
+                const rpm=rpmScale();
+                renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Maps app: '+waze.status,cover:settings.get('coverOriginal')!==false,centreView:centreView(),
+                    rpm,tankLitres:Number(settings.get('tankLitres'))||59,centre:{wanted:centreWanted(),loading:mediaLoading,status:media.status,error:media.error,notice:mediaNotice,lastImport:media.lastImport},
                     colorSource:settings.get('colorMode')==='ambient'?['Ambient light',ambientName]:
                         settings.get('colorMode')==='drive'?['Driving mode',DRIVE_NAMES[driveModeName]||driveModeName]:
                         ['Colour source',settings.get('colorMode')==='cycle'?'colour cycle':settings.get('colorMode')==='rgb'?'custom RGB':'palette'],

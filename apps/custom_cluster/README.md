@@ -1,4 +1,30 @@
-# Custom Cluster 0.8.1 — BMW G21 / MGU iDrive 7
+# Custom Cluster 0.9.0 — BMW G21 / MGU iDrive 7
+
+
+## 0.9.0 — round dials with a centre animation, functional review
+
+After the owner's reference video (an F-series style cluster: two round dials, the sector up to the needle lit red, an animated figure between them) and a review of the whole app against [Cluster Layouts](https://github.com/eroobeeroo/idrive7-cluster-info/tree/main/apps/cluster_layouts), [bimmer-lab Cluster Themes](https://github.com/bimmer-lab/apps/tree/main/apps/cluster_themes) and the current [cluster-render](https://github.com/robertnisipeanu/idrive-apps/tree/main/native/cluster-render) protocol. Ideas only; no code copied from Cluster Layouts (PolyForm Noncommercial).
+
+**New layout *Round dials + centre animation (F-series style)*.** Two large round dials (speed 0–260 with the digital speed inside, rev counter with gear and driving mode), the sector from 0 to the needle lit in the instrument colour, a red zone on the rev counter, a small fuel gauge far left (KombiIF fuel level and the new setting *Fuel tank size*; coolant temperature if the car sends no fuel level) and a small oil-temperature gauge far right. BMW's bottom strip (range, time, outside temperature, gear, Check Control) stays visible. Original artwork, no BMW images or logos. 9 layers + the centre.
+
+**Centre animation (new choice *Centre of the KOMBI → Animated GIF*; default for the round dials).** An animated GIF stands between the dials with a soft glow in the instrument colour behind it. The GIF is decoded once on the head unit, cropped to what is not transparent, reduced to one palette and put into one sprite atlas (palette indices, 1 byte per pixel, at most 2048 × 1024 = 2 MB) that is uploaded once; one small effect layer then shows frame *N* of it. Per frame only one number is sent, no pixels. Transparent GIFs stay free-standing (disposal 2 clears to transparent); portrait GIFs up to 800 × 800 and up to 240 frames are accepted (more frames than fit are merged, the timing is kept).
+- *Centre animation*: **Own GIF** — put GIFs on a USB stick in a folder named `custom_cluster` (or anywhere up to three folders deep); they are copied once into the app (`data/centre`) and keep working without the stick; the newest plays. **GIF Home's current animation** — only if GIF Home's data folder is readable for this app (not verified on the car; the page says so if not). Or one of GIF Home's four bundled pixel animations. Anything missing or broken falls back to the first built-in, with the reason on the main page.
+- *Centre animation while driving*: still picture (default; it plays only while parked), keep playing, or hide the picture.
+- *Next GIF at every show* and *Glow behind the animation*.
+- Works with every layout via *Centre of the KOMBI → Animated GIF*; *Layout default* keeps the map window for all other layouts, as before.
+
+**Rev counter for diesel and petrol (new setting *Rev counter scale*).** Until 0.8.1 the scales were fixed (6000 rpm, 6WB 5000 rpm, red from 4500) — wrong for a petrol engine. *Automatic* keeps the layout's diesel scale until the engine has been seen above 5300 rpm (then 0–7000, above 7100 rpm 0–8000), learned once and kept in `data/rpm-learned.json`; or fixed Diesel 0–5000, Petrol 0–7000, High-revving 0–8000. All layouts follow it (labels, red zone, bands, needles).
+
+**Fixes and robustness (from the review):**
+- **Switch-off guard (new):** BMW's vehicle state (`VehicleCondition`, read-only) is watched. While the car switches on (8) or off (12, ≤ 5) no new layout is requested, and a shown one is released at switch-off. cluster-render's loss guard counts an app that put something on the KOMBI shortly before the display service goes away as a suspect; two strikes keep it off the cluster until the next ignition. Cars that do not send the state are not held back.
+- **cluster-render quarantine:** the renderer client is updated to the current upstream version (MPL-2.0); a `quarantine` event now releases everything, pauses the automatic mode and is shown on the main page instead of silent failures.
+- **Clean shutdown:** on MainApp's shutdown the KOMBI layers are released before the process exits.
+- **Status:** with *Show layout in KOMBI automatically → Always* the status (main page, `custom-cluster-background.json`) reported "off"; it now reports "always" and shows the automatic reason. The automatic reason text no longer claims "only while parked" in that mode.
+- **6WB:** the backdrop's light edge now follows a colour change like the other layouts; the rev-counter face is drawn for any scale (200 rpm minor, 1000 rpm major ticks).
+- Assets are released after the layers that sample them (cluster-render refuses to drop an asset still in use, which would have kept it alive across a reconnect).
+
+**Verified here:** all unit tests (Node 20) incl. new `custom_cluster_centre.test.js` and `custom_cluster_fseries.test.js`; app code syntax and a smoke run under Node 8.17 (the MGU's major version); the GIF decoder gives byte-identical frames to GIF Home's on all bundled GIFs; every shader of the new layout (needle/sector, centre atlas lookup, backdrop) compiled and rendered offscreen with Mesa's GLSL ES 1.00 compiler at 1920 × 720. **Not verified on the car:** the new layout and the centre animation on the real KOMBI GPU, upload time of the atlas, the fuel level and vehicle-state signals on this car, reading GIF Home's data folder, USB mount paths. Decoding a GIF takes about 0.2–1.5 s on the head unit (measured on the Pi: up to 1.1 s under Node 8); while that runs the gauges pause briefly. Try it parked first.
+
 
 
 ## 0.8.1 — cover the whole KOMBI (fix after the car photos of 03.12.2026)

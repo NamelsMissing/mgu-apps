@@ -25,6 +25,10 @@ void main() {
     gl_FragColor = vec4(mix(u_color.rgb,vec3(0.93),cap),max(needle,cap));
 }`;
 
+/** 0.9.0: rev-counter scale for this engine ({max} from rpm_scale.js); the 6WB default stays 5000. */
+function positionsFor(rpm) {
+    return POSITIONS.map((p) => p.key === 'rpm' && rpm && rpm.max > 0 ? Object.assign({}, p, { max: rpm.max }) : p);
+}
 function face(pos, accent, theme, Canvas) {
     const cv = new Canvas(SIZE, SIZE).clear([0,0,0,0]);
     paintFace(cv, pos, accent, theme);
@@ -40,7 +44,7 @@ function paintFace(cv, pos, accent, theme) {
     cv.arc(c,c,119,122,-145,145,track);
     cv.arc(c,c,116,118,-145,145,accent);
     cv.arc(c,c,84,85,-145,145,'#34414d');
-    const steps = pos.key === 'speed' ? 26 : 25;
+    const steps = pos.key === 'speed' ? 26 : Math.round(pos.max / 200);   // 200 rpm minor, 1000 rpm major
     for(let i=0;i<=steps;i++) {
         const value = pos.max*i/steps;
         const major = pos.key === 'speed' ? i%4===0 || i===steps : i%5===0;
@@ -68,8 +72,8 @@ function buildDials(cr,target,data,options,accent,accentHex,track,CanvasOverride
     const Canvas=CanvasOverride || require('./kit/canvas').Canvas;
     const needles=[];
     const cover=options.coverOriginal!==false;
-    if(cover) require('./layout_panels.js').buildBackdrop(cr,target,options,accent,track);
-    POSITIONS.forEach((pos,i)=>{
+    const backdrop=cover?require('./layout_panels.js').buildBackdrop(cr,target,options,accent,track):0;
+    positionsFor(options.rpm).forEach((pos,i)=>{
         const theme=require('./cluster_colors.js').sixwbThemeOf(options);
         const pixels=face(pos,accentHex,theme,Canvas);
         const common={target,klass:'overlay',contend:false,guide_hold:false,
@@ -85,7 +89,7 @@ function buildDials(cr,target,data,options,accent,accentHex,track,CanvasOverride
         cr.uniform(needleRef,'u_fraction',[v]);
         cr.uniform(needleRef,'u_color',accent);
         if(motion) motion.add(needleRef,v);
-        needles.push({ref:needleRef,face:faceRef,pos,last:v,theme,color:accentHex,motion:motion||null,Canvas});
+        needles.push({ref:needleRef,face:faceRef,pos,last:v,theme,color:accentHex,motion:motion||null,Canvas,plate:i===0?backdrop:0});
     });
     return needles;
 }
@@ -105,7 +109,9 @@ function recolorDials(cr,needles,accent,accentHex,theme) {
         if(n.color===accentHex&&n.theme===theme) return;
         if(n.face&&!cr.pixels(n.face,null,face(n.pos,accentHex,theme,n.Canvas))) throw Error('6WB face update refused');
         cr.uniform(n.ref,'u_color',accent);
+        // 0.9.0: the backdrop's light edge follows the colour as on the other layouts.
+        if(n.plate) cr.uniform(n.plate,'u_accent',require('./layout_panels.js').edgeColor(accent));
         n.color=accentHex; n.theme=theme;
     });
 }
-module.exports={paintFace,buildDials,updateDials,recolorDials,POSITIONS,SIZE,DRAW_SIZE,NEEDLE_FS,face};
+module.exports={positionsFor,paintFace,buildDials,updateDials,recolorDials,POSITIONS,SIZE,DRAW_SIZE,NEEDLE_FS,face};

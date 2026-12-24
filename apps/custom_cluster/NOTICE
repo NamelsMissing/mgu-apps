@@ -11,3 +11,7 @@ https://github.com/kazuhikoarase/qrcode-generator
 
 All BMW names and marks belong to their respective owners.
 Unofficial prototype; neither BMW nor upstream project authors endorse it.
+
+gif_decode.js is derived from GIF Home's decoder (apps/gif_home/gif.js) and
+resources/*.json are GIF Home's bundled pixel animations, both from this
+repository.

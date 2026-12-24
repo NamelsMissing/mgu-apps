@@ -24,7 +24,11 @@ const U=256, SIZE=320, DRAW=384, READ_W=200, READ_H=120, READ_S=READ_W/160;
 const READ_BOX={dx:90,dy:118,w:204,h:122};
 // Centred in the cover plates (x 8..412 / 1508..1912, y 48..596).
 const SIDES=[{key:'speed',x:18,y:130,max:260,unit:'km/h'},
-    {key:'rpm',x:1518,y:130,max:6000,unit:'1/min x1000'}];
+    {key:'rpm',x:1518,y:130,max:6000,red:4500,unit:'1/min x1000'}];
+/** 0.9.0: the sides with the rev-counter scale for this engine ({max, red} from rpm_scale.js). */
+function sidesFor(rpm){
+    return SIDES.map(s=>s.key==='rpm'&&rpm&&rpm.max>0?Object.assign({},s,{max:rpm.max,red:rpm.red||Math.round(rpm.max*0.75)}):s);
+}
 /** Draw on a canvas in design units (U) while it is SIZE pixels large. */
 // Works on a pixel Canvas and on the HMI Recorder alike (only vector calls),
 // so the centre-screen page draws the same artwork without pixel images.
@@ -158,7 +162,7 @@ function point(layout,side,f) {
 function label(side,n){return side.key==='speed'?String(Math.round(n)):String(Math.round(n/1000));}
 function ticks(layout,side){
     if(layout==='cockpit'){const st=side.key==='rpm'?1000:20,a=[];for(let v=0;v<=side.max;v+=st)a.push(v);return a;}
-    if(side.key==='rpm')return [0,1000,2000,3000,4000,5000,6000];
+    if(side.key==='rpm'){const a=[];for(let v=0;v<=side.max;v+=1000)a.push(v);return a;}
     if(layout==='oem')return [0,20,40,60,100,140,200,260];
     return [0,40,80,120,160,200,240,260];
 }
@@ -261,11 +265,11 @@ function paintFace(cv,layout,side,accent){
             cv.line(p[0]+nx*6,p[1]+ny*6,p[0]+nx*13,p[1]+ny*13,1.8,white);
             cv.text(label(side,v),clamp(p[0]+nx*25,16,240),clamp(p[1]+ny*25+5,18,232),14,white,{align:'center',literal:true});
         });
-        // Red zone of the rev counter (diesel: from 4500 rpm).
+        // Red zone of the rev counter (diesel from 4500, petrol from 6500 rpm: rpm_scale.js).
         if(side.key==='rpm'){
-            const m=24;
+            const m=24,r0=clamp((side.red||side.max*0.75)/side.max,0,1),span=1-r0;
             for(let i=0;i<m;i++){
-                const a=point(layout,side,0.75+0.25*i/m),b=point(layout,side,0.75+0.25*(i+1)/m);
+                const a=point(layout,side,r0+span*i/m),b=point(layout,side,r0+span*(i+1)/m);
                 cv.line(a[0],a[1]+6,b[0],b[1]+6,2,'#c8332b');
             }
         }
@@ -368,7 +372,7 @@ function buildLayout(cr,target,data,options,accent,accentHex,track,CanvasOverrid
     const cover=options.coverOriginal!==false;
     const parts=[];
     const backdrop=cover?buildBackdrop(cr,target,options,accent,track):0;
-    SIDES.forEach((side,i)=>{
+    sidesFor(options.rpm).forEach((side,i)=>{
         const common={target,klass:'overlay',contend:false,guide_hold:false,visible:false};
         const z=1+i*4;
         const img=face(layout,side,accentHex,Canvas);
@@ -475,7 +479,8 @@ function buildBackdrop(cr,target,options,accent,track){
     track(ref);
     cr.uniform(ref,'u_color',[0,0,0,1]);
     cr.uniform(ref,'u_accent',edgeColor(accent));
-    cr.uniform(ref,'u_window',[options.centreView==='closed'?0:1]);
+    // 'closed' and 'animation' (0.9.0: a GIF in the centre) keep BMW's centre covered.
+    cr.uniform(ref,'u_window',[options.centreView==='closed'||options.centreView==='animation'?0:1]);
     return ref;
 }
 // Accent light edge: the instrument colour, dimmed so it frames, not glares.
@@ -485,5 +490,5 @@ function outlines(layout){
     const base=layout==='classic'||layout==='sixwb'?'classic':'oem';
     return SIDES.map(side=>path(base,side).map(p=>[side.x+p[0]*DRAW/U,side.y+p[1]*DRAW/U]));
 }
-module.exports={BACKDROP,MAP_WINDOW,backdropShader,buildBackdrop,bandColor,bandHex,paintFace,paintReadout,scaled,buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
+module.exports={sidesFor,BACKDROP,MAP_WINDOW,backdropShader,buildBackdrop,bandColor,bandHex,paintFace,paintReadout,scaled,buildLayout,outlines,edgeColor,U,updateLayout,drawLayoutPreview,drawProgress,face,readout,point,path,markerRect,
     progressShader,coverShader,infoText,gearText,NAMES,SIDES,COVERS,SIZE,DRAW,READ_W,READ_H,ticks,fraction,DOT_FS};

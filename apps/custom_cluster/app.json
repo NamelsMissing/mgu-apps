@@ -1,8 +1,8 @@
 {
   "id": "custom_cluster",
   "title": "Custom Cluster",
-  "description": "Own KOMBI layouts (Live Cockpit in any colour, G21, 6WB, ...): colour from the ambient light, driving mode or palette; parked or also while driving; live preview, diagnostics and crash guard.",
-  "version": "0.8.1",
+  "description": "Own KOMBI layouts (round dials with an animated GIF in the centre, Live Cockpit, G21, 6WB, ...): colour from the ambient light, driving mode or palette; diesel or petrol rev counter; parked or also while driving; live preview, diagnostics and crash guard.",
+  "version": "0.9.0",
   "vendor": "custom",
   "loggingId": "OAQ7",
   "iconGlyph": "CC",
@@ -25,6 +25,14 @@
     "de.bmw.infotainment.misc.ComfortFunctionIuK": {
       "_optional": "Read the ambient light colour slot for the instrument colour; read-only",
       "statusAmbientLightInteriorColour": "rs"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "Switch-off guard: no new KOMBI layout while the car switches on/off; read-only",
+      "VehicleCondition": "s"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "Fuel level for the small fuel gauge of the round-dial layout; read-only",
+      "statusRangeTankStatus": "rs"
     }
   },
   "screens": [
@@ -70,6 +78,10 @@
         [
           "cockpit",
           "Live Cockpit (one colour, BMW style)"
+        ],
+        [
+          "fseries",
+          "Round dials + centre animation (F-series style)"
         ],
         [
           "sixwb",
@@ -173,11 +185,19 @@
       "key": "centreView",
       "label": "Centre of the KOMBI",
       "type": "choice",
-      "default": "map",
+      "default": "auto",
       "options": [
+        [
+          "auto",
+          "Layout default (map window; animation for round dials)"
+        ],
         [
           "map",
           "Window for the map (Google Maps / Waze / BMW)"
+        ],
+        [
+          "animation",
+          "Animated GIF"
         ],
         [
           "closed",
@@ -190,6 +210,142 @@
       "label": "Needle sweep when the layout appears",
       "type": "bool",
       "default": true
+    },
+    {
+      "key": "centreAnim",
+      "label": "Centre animation",
+      "group": "Centre animation",
+      "type": "choice",
+      "default": "own",
+      "options": [
+        [
+          "own",
+          "Own GIF (USB stick, folder custom_cluster)"
+        ],
+        [
+          "gifhome",
+          "GIF Home's current animation"
+        ],
+        [
+          "drift",
+          "Pixel drift: Night City"
+        ],
+        [
+          "sunset",
+          "Pixel drive: Sunset"
+        ],
+        [
+          "garage",
+          "Pixel art: Neon Garage"
+        ],
+        [
+          "tunnel",
+          "Pixel art: Midnight Run"
+        ]
+      ]
+    },
+    {
+      "key": "centreMotion",
+      "label": "Centre animation while driving",
+      "group": "Centre animation",
+      "type": "choice",
+      "default": "parked",
+      "options": [
+        [
+          "parked",
+          "Still picture (plays when parked)"
+        ],
+        [
+          "always",
+          "Keep playing"
+        ],
+        [
+          "hide",
+          "Hide the picture"
+        ]
+      ]
+    },
+    {
+      "key": "centreRotate",
+      "label": "Next GIF at every show",
+      "group": "Centre animation",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "centreGlow",
+      "label": "Glow behind the animation",
+      "group": "Centre animation",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "rpmScale",
+      "label": "Rev counter scale",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Automatic (diesel until the engine revs past 5300)"
+        ],
+        [
+          "diesel",
+          "Diesel 0-5000"
+        ],
+        [
+          "petrol",
+          "Petrol 0-7000"
+        ],
+        [
+          "high",
+          "High-revving 0-8000"
+        ]
+      ]
+    },
+    {
+      "key": "tankLitres",
+      "label": "Fuel tank size",
+      "group": "Round dials",
+      "type": "choice",
+      "default": "59",
+      "when": {
+        "layout": "fseries"
+      },
+      "options": [
+        [
+          "40",
+          "40 l"
+        ],
+        [
+          "50",
+          "50 l"
+        ],
+        [
+          "52",
+          "52 l"
+        ],
+        [
+          "59",
+          "59 l"
+        ],
+        [
+          "60",
+          "60 l"
+        ],
+        [
+          "65",
+          "65 l"
+        ],
+        [
+          "68",
+          "68 l"
+        ],
+        [
+          "78",
+          "78 l"
+        ]
+      ]
     },
     {
       "key": "sixwbTheme",

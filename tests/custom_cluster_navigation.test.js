@@ -50,6 +50,8 @@ const cluster = {
     clearHistory() { clearedMemory++; },
     restoreOriginal() { restored++; return 'release requested'; },
     setTraceSink() {},
+    // 0.9.0: centre animation source, switch-off guard, fuel level.
+    extra: {}, setCentreSource() {}, setVehicleState() {}, setFuel() {},
     armPanel() { armCalls++; return false; },
     rendererStatus() { return ''; },
     status() { return { disarmReason: 'Selector N - P required', testGuard: 'Selector N - P required',
@@ -74,6 +76,8 @@ const deps = {
     './cluster_layers.js': { ClusterLayers: FakeCluster },
     './background_status.js': { BackgroundStatus: class { seen() { backgroundSeen++; } update() {} } },
     './waze_control.js': { WazeControl: FakeWaze },
+    './centre_media.js': require('../apps/custom_cluster/centre_media.js'),
+    './rpm_scale.js': require('../apps/custom_cluster/rpm_scale.js'),
     './g80_preview.js': { drawG80Preview() {} },
     './sixwb_preview.js': { draw6WBPreview() {} },
     './cluster_colors.js': { resolveColor() { return []; }, resolve6WBColor() { return []; }, colorHex() { return ''; }, sixwbThemeOf() { return 'comfort'; } },
@@ -88,7 +92,7 @@ const deps = {
 };
 vm.runInNewContext(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), {
     require: (name) => { assert.ok(deps[name], 'unexpected dependency ' + name); return deps[name]; },
-    process: { once() {} }, setInterval: () => 1, clearInterval() {},
+    process: { once() {} }, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1,
     Date, Math, console,
 }, { filename: 'custom_cluster/main.js' });
 assert.deepStrictEqual(loops, ['MAIN']);
