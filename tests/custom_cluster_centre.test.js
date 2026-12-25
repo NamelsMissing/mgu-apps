@@ -123,6 +123,25 @@ assert.strictEqual(M.frameAt([100], 5000), 0);
     c.tick(5200, 'play');
     assert.deepStrictEqual(ops.filter((o) => o[2] === 'u_alpha').map((o) => o[3][0]).slice(-1), [1]);
     assert.ok(typeof FS === 'string');
+    // 0.9.1: the frame follows the engine speed (idle = first frame, red zone = last), eased.
+    const { rpmFraction } = require(path.join(APP, 'centre_layer.js'));
+    assert.strictEqual(rpmFraction(800, { max: 5000, red: 4500 }), 0, 'idle: first frame');
+    assert.strictEqual(rpmFraction(4500, { max: 5000, red: 4500 }), 1, 'red zone: last frame');
+    assert.ok(Math.abs(rpmFraction(2700, { max: 5000, red: 4500 }) - 0.5) < 1e-9);
+    assert.strictEqual(rpmFraction(6500, { max: 7000, red: 6500 }), 1, 'petrol scale');
+    assert.strictEqual(rpmFraction(NaN, {}), null);
+    const r = new CentreLayer(cr, 'panel', box, { key: 'r', name: 'figure.gif', atlas }, [1, 0, 0, 1], {}, null, 1);
+    const shown = () => r.frame;
+    r.tick(0, 'play', 0);
+    assert.strictEqual(shown(), 0);
+    for (let t = 33; t <= 1000; t += 33) r.tick(t, 'play', 1);
+    assert.strictEqual(shown(), atlas.frames - 1, 'revving up: last frame');
+    r.tick(1033, 'play', 0);
+    assert.ok(shown() > 0, 'eased, not jumping back');
+    for (let t = 1066; t <= 2000; t += 33) r.tick(t, 'freeze', 0);
+    assert.ok(shown() > 0, 'frozen while moving');
+    for (let t = 2033; t <= 3000; t += 33) r.tick(t, 'play', 0);
+    assert.strictEqual(shown(), 0, 'back to idle');
 }
 
 // Sources: USB import (custom_cluster folder first, only valid GIFs), newest first, fallbacks.

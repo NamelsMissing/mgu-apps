@@ -163,7 +163,22 @@ try {
     const frames = () => fake.uniforms.filter((u) => u[1] === 'u_frame').length;
     const f0 = frames();
     for (let i = 0; i < 20; i++) { clock += 33; c.tickAnimation(clock); }
-    assert.ok(frames() > f0, 'frames advance while parked');
+    assert.strictEqual(frames(), f0, 'rpm mode (default): idle keeps the first frame');
+    // Own timing (setting centreFollow 'time'): plays while parked.
+    c.options.centreFollow = 'time';
+    for (let i = 0; i < 20; i++) { clock += 33; c.tickAnimation(clock); }
+    assert.ok(frames() > f0, 'time mode: frames advance while parked');
+    c.options.centreFollow = 'rpm';
+    // 0.9.1: frame follows the engine speed while standing, in any selector position (video: N).
+    const lastFrame = () => { const u = fake.uniforms.filter((x) => x[1] === 'u_frame'); return u.length ? u[u.length - 1][2][0] : 0; };
+    for (let i = 0; i < 8; i++) step(250, () => c.sample({ speed: 0, rpm: 4500, stage: 'N', gear: 0, oil: 70, coolant: 80, receivedAt: { speed: clock, rpm: clock } }));
+    for (let i = 0; i < 40; i++) { clock += 33; c.tickAnimation(clock); }
+    assert.strictEqual(c.status().centreFollow, 'rpm');
+    assert.strictEqual(c.status().centrePlay, 'play', 'standing in N moves');
+    assert.strictEqual(lastFrame(), entry.atlas.frames - 1, '4500 rpm (diesel red zone): last frame');
+    for (let i = 0; i < 4; i++) step(250, () => c.sample({ speed: 0, rpm: 800, stage: 'N', gear: 0, oil: 70, coolant: 80, receivedAt: { speed: clock, rpm: clock } }));
+    for (let i = 0; i < 40; i++) { clock += 33; c.tickAnimation(clock); }
+    assert.strictEqual(lastFrame(), 0, 'idle: first frame');
     // ... and freezes while driving (default).
     for (let i = 0; i < 3; i++) step(250, () => c.sample({ speed: 30, rpm: 1500, stage: 'D', gear: 2, oil: 70, coolant: 80, receivedAt: { speed: clock, rpm: clock } }));
     assert.strictEqual(c.status().panelActive, true, 'kept while driving (always)');

@@ -9,7 +9,7 @@ const Intro = require('./intro_shader.js');
 const Panels = require('./layout_panels.js');
 const Dials = require('./sixwb_dials.js');
 const FSeries = require('./fseries_dials.js');
-const { CentreLayer } = require('./centre_layer.js');
+const { CentreLayer, rpmFraction } = require('./centre_layer.js');
 const { VehicleState } = require('./vehicle_state.js');
 const INTRO_LAB = false;   // see startShow(): intro disabled after the 0.7.1 KOMBI restart
 const ANIM_MS = 33;   // ~30 Hz: intro clock and gauge easing, only while shown
@@ -365,6 +365,7 @@ class ClusterLayers {
                  previous.cycleSeconds !== options.cycleSeconds ||
                  previous.coverOriginal !== options.coverOriginal || previous.centreView !== options.centreView ||
                  previous.centreMotion !== options.centreMotion || previous.centreAnim !== options.centreAnim ||
+                 previous.centreFollow !== options.centreFollow ||
                  previous.centreGlow !== options.centreGlow || previous.tankLitres !== options.tankLitres ||
                  ((previous.rpm || {}).max !== (options.rpm || {}).max) ||
                  [1,2,3,4,5,6,7,8,9,10,11,12].some(n => previous['ambient' + n] !== options['ambient' + n]))))
@@ -675,14 +676,19 @@ class ClusterLayers {
                 } else this.cr.uniform(this.introRef, 'u_t', [Math.round(ms) / 1000]);
             }
             if (this.motion) this.motion.tick(now);
-            if (this.centre) this.centre.tick(now, this.centrePlayMode());
+            if (this.centre) this.centre.tick(now, this.centrePlayMode(),
+                this.options.centreFollow === 'time' ? null : rpmFraction(this.data.rpm, this.options.rpm));
         } catch (e) {
             this.disarm('Animation failed: ' + String(e && e.message || e));
         }
     }
-    /** Centre animation: plays while parked; while driving as set (freeze default, play, hide). */
+    /**
+     * Centre animation: moves while the car stands (any selector position, e.g. revving in N
+     * as in the reference video); while driving as set (freeze default, play, hide).
+     */
+    standing() { return this.live() && finite(this.data.speed) && this.data.speed < 3; }
     centrePlayMode() {
-        if (this.parked()) return 'play';
+        if (this.standing()) return 'play';
         const m = this.options.centreMotion;
         return m === 'always' ? 'play' : m === 'hide' ? 'hide' : 'freeze';
     }
@@ -958,6 +964,7 @@ class ClusterLayers {
             centreMode: this.centreMode(), centreShown: !!this.centre,
             centreName: this.centre ? this.centre.entry.name : '', centreFrame: this.centre ? this.centre.frame : null,
             centreFrames: this.centre ? this.centre.atlas.frames : 0, centrePlay: this.centre ? this.centrePlayMode() : '',
+            centreFollow: this.options.centreFollow === 'time' ? 'time' : 'rpm',
             centreError: this.centreError, assetRefs: this.assetRefs.slice(),
             vehicleState: this.vehicle.text(), vehicleHold: this.vehicle.hold(), quarantine: this.quarantine,
             rpmMax: (this.options.rpm && this.options.rpm.max) || null,

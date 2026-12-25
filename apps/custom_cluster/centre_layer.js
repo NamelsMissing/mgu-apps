@@ -13,6 +13,13 @@
  * freeze on the current frame (default), keep playing or hide the picture.
  */
 const { frameAt } = require('./centre_media.js');
+const RPM_TAU_MS = 110;   // same easing as the needles (gauge_motion.js)
+/** 0.9.1: engine speed -> 0..1 for the frame: idle (900 rpm) = first frame, red zone = last. */
+function rpmFraction(rpm, scale) {
+    if (typeof rpm !== 'number' || !Number.isFinite(rpm) || rpm < 0) return null;
+    const top = (scale && (scale.red || scale.max)) || 4500, idle = 900;
+    return Math.max(0, Math.min(1, (rpm - idle) / Math.max(500, top - idle)));
+}
 
 const FS = `#version 100
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -96,19 +103,29 @@ class CentreLayer {
         this.cr.uniform(this.ref, 'u_glow', [c[0], c[1], c[2], this.glow ? 0.55 : 0]);
     }
     /**
-     * mode: 'play' | 'freeze' | 'hide'. Sends u_frame only when the frame changes.
-     * Returns the frame shown.
+     * mode: 'play' | 'freeze' | 'hide'. rpmFraction (0..1 or null): 0.9.1, the frame
+     * follows the engine speed (first frame at idle, last at the red zone), eased like
+     * the needles; null plays the GIF by its own timing. Sends u_frame only when the
+     * frame changes. Returns the frame shown.
      */
-    tick(now, mode) {
+    tick(now, mode, rpmFraction) {
         const dt = this.lastTick ? Math.max(0, Math.min(1000, now - this.lastTick)) : 0;
         this.lastTick = now;
         const alpha = mode === 'hide' ? 0 : 1;
         if (alpha !== this.alpha) { this.alpha = alpha; this.cr.uniform(this.ref, 'u_alpha', [alpha]); }
-        if (mode === 'play') this.playedAt += dt;
-        const f = frameAt(this.atlas.delays, this.playedAt);
+        let f;
+        if (typeof rpmFraction === 'number' && Number.isFinite(rpmFraction)) {
+            const target = Math.max(0, Math.min(1, rpmFraction));
+            if (this.rpmShown === undefined) this.rpmShown = target;
+            if (mode === 'play') this.rpmShown += (target - this.rpmShown) * (1 - Math.exp(-dt / RPM_TAU_MS));
+            f = Math.round(this.rpmShown * (this.atlas.frames - 1));
+        } else {
+            if (mode === 'play') this.playedAt += dt;
+            f = frameAt(this.atlas.delays, this.playedAt);
+        }
         if (f !== this.frame) { this.frame = f; this.cr.uniform(this.ref, 'u_frame', [f]); }
         return f;
     }
 }
 
-module.exports = { CentreLayer, fitRect, FS };
+module.exports = { CentreLayer, fitRect, FS, rpmFraction };

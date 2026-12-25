@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Custom Cluster 0.9.0 - KOMBI-only test control and lightweight main status page.
+ * Custom Cluster 0.9.1 - KOMBI-only test control and lightweight main status page.
  * Stock is the default. Real values only can reach cluster-render; emulator
  * and demo values stay exclusively on the centre-screen preview.
  */
@@ -190,6 +190,7 @@ mgu.run({
                 centreView: centreView(),
                 centreMotion: ['always', 'hide'].indexOf(settings.get('centreMotion')) >= 0 ? settings.get('centreMotion') : 'parked',
                 centreAnim: String(settings.get('centreAnim') || 'own'),
+                centreFollow: settings.get('centreFollow') === 'time' ? 'time' : 'rpm',
                 centreGlow: settings.get('centreGlow') !== false,
                 tankLitres: Number(settings.get('tankLitres')) || 59,
                 rpm: rpmScale(),

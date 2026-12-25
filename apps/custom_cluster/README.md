@@ -1,4 +1,15 @@
-# Custom Cluster 0.9.0 — BMW G21 / MGU iDrive 7
+# Custom Cluster 0.9.1 — BMW G21 / MGU iDrive 7
+
+
+## 0.9.1 — the centre animation follows the engine speed
+
+In the reference video the picture does not loop: the car stands in N and the engine speed picks the frame (idle = first pose, revving towards the red zone = last pose, back again when the revs drop). That is now the default (new setting *Centre animation follows → Engine speed*):
+- first frame at 900 rpm and below, last frame at the start of the red zone of the selected rev-counter scale (diesel 4500, petrol 6500, high-revving 7200), linear in between;
+- eased like the needles (110 ms), so it follows smoothly instead of jumping;
+- it moves while the car stands (< 3 km/h) in any selector position — the video revs in N — and, as before, is a still picture while moving unless *Centre animation while driving* says otherwise;
+- *Its own timing* plays the GIF in a loop as in 0.9.0.
+Order the GIF's frames from the rest pose to the final pose. Not verified on the car.
+
 
 
 ## 0.9.0 — round dials with a centre animation, functional review
