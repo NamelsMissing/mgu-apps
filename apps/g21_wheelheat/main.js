@@ -651,8 +651,10 @@ mgu.run({
                     ': ignition not ON or manually cancelled');
                 return false;
             }
-            if (!vehicleReportsOn || !permitted() || !ctl.online || !ctl.motionKnown) {
-                intent.retryable = permitted() && startAllowed();
+            // OFF of our own heating does not need the AutoHeat switch.
+            const mayWrite = () => intent.type === 'OFF' || permitted();
+            if (!vehicleReportsOn || !mayWrite() || !ctl.online || !ctl.motionKnown) {
+                intent.retryable = mayWrite() && startAllowed();
                 intent.unsent = true;
                 lastAction = intent.device + ': NOT sent (permission / BDC / speed-signal check).';
                 ctx.log.warn('[AUTO BLOCKED] ' + lastAction);
@@ -668,10 +670,10 @@ mgu.run({
             // Require a positive read of the intended heater, not another heater.
             // The command can run while moving, but stale speed data blocks it.
             await writeCooldown();
-            if (!permitted() || !ctl.motionKnown || !ctl.online || !startAllowed() ||
+            if (!mayWrite() || !ctl.motionKnown || !ctl.online || !startAllowed() ||
                 cycle.mode !== 'on' || cycle.onAt !== ignition || (intent.type !== 'OFF' &&
                     (generation !== cancelGeneration || !cycle.mayContinue()))) {
-                intent.retryable = permitted() && cycle.mode === 'on' && cycle.onAt === ignition &&
+                intent.retryable = mayWrite() && cycle.mode === 'on' && cycle.onAt === ignition &&
                     generation === cancelGeneration && cycle.mayContinue() && startAllowed();
                 intent.unsent = true;
                 lastAction = intent.device + ': NOT sent (conditions changed).';
@@ -683,10 +685,10 @@ mgu.run({
             // and cost start attempts.
             const entry = ctl.readbacks[did];
             if (!ctl.verifiedFor(did) || !entry || Date.now() - entry.at > READBACK_FRESH_MS) await ctl.read(did);
-            if (!ctl.verifiedFor(did) || !ctl.motionKnown || !permitted() || !startAllowed() ||
+            if (!ctl.verifiedFor(did) || !ctl.motionKnown || !mayWrite() || !startAllowed() ||
                 cycle.mode !== 'on' || cycle.onAt !== ignition || (intent.type !== 'OFF' &&
                     (generation !== cancelGeneration || !cycle.mayContinue()))) {
-                intent.retryable = permitted() && cycle.mode === 'on' && cycle.onAt === ignition &&
+                intent.retryable = mayWrite() && cycle.mode === 'on' && cycle.onAt === ignition &&
                     generation === cancelGeneration && cycle.mayContinue() && startAllowed() &&
                     (!ctl.verifiedFor(did) ? ctl.readRetryable :
                         !ctl.motionKnown);
@@ -695,7 +697,7 @@ mgu.run({
                 record('BLOCK', lastAction);
                 return false;
             }
-            const stillAllowed = () => vehicleReportsOn && routeOk() && permitted() && ctl.online && ctl.motionKnown &&
+            const stillAllowed = () => vehicleReportsOn && routeOk() && mayWrite() && ctl.online && ctl.motionKnown &&
                 cycle.mode === 'on' && cycle.onAt === ignition && startAllowed() && (intent.type === 'OFF' ||
                     (generation === cancelGeneration && cycle.mayContinue()));
             const attemptWrite = async attempt => {
@@ -1088,23 +1090,26 @@ mgu.run({
                     if (skipNote) record('SKIP', skipNote + ' -> not planned, no request');
                     lastSkipNote = skipNote;
                 }
-                // Stop using a seat route as soon as it ceases to be eligible.
+                // Stop a heater as soon as its setting is turned off or its
+                // route ceases to be eligible.
                 // An OFF request still uses the route of our acknowledged ON.
-                for (const name of ['Driver seat', 'Passenger seat']) {
+                for (const name of ['Steering wheel', 'Driver seat', 'Passenger seat']) {
                     const active = auto.active.get(name);
                     if (!active || active.pending) continue;
                     const side = E.DEVICE_KEY[name], module = E.SEAT_MODULES[side];
                     const usesSeatModule = active.on.viaSeatModule;
+                    const selected = ctx.settings.get(module ? module.seatSetting : 'wheelAuto') === true;
                     if (usesSeatModule ? cfg.seatModuleRoutes[side] && cfg[module.seatSetting] && vehicleReportsOn &&
-                        cfg.seatLevel === active.on.level : E.allows(ecuProfile, name))
+                        cfg.seatLevel === active.on.level : selected && E.allows(ecuProfile, name))
                         continue;
                     auto.active.delete(name);
                     if (acknowledged.has(name)) {
                         pendingStops.add(name);
                         stopAttempts.set(name, 0);
                     }
-                    record('ROUTE CHANGED', name + ': ' + E.routeLabel(ecuProfile, E.DEVICE_KEY[name]) +
-                        '; automatic seat stopped' + (acknowledged.has(name) ?
+                    record(selected ? 'ROUTE CHANGED' : 'HEATER DISABLED', name + ': ' +
+                        (selected ? E.routeLabel(ecuProfile, E.DEVICE_KEY[name]) : 'turned off in Settings') +
+                        '; automatic heating stopped' + (acknowledged.has(name) ?
                             ', ' + (usesSeatModule ? module.id : 'BDC') + ' OFF queued' : ''));
                 }
                 const ignition = cycle.onAt;
@@ -1198,6 +1203,8 @@ mgu.run({
                     const at = ok && intent.data.viaSeatModule ?
                         seatModuleActivations.get(intent.device).sentAt : Date.now();
                     auto.acknowledge(intent, ok, at, intent.retryable === true, intent.unsent === true);
+                    // The planner asks for OFF only once: repeat a failed one like STOP.
+                    if (intent.type === 'OFF' && !ok && acknowledged.has(intent.device)) pendingStops.add(intent.device);
                     if (intent.type === 'ON' && cycle.channels[intent.device] !== 'manual') {
                         const prior = deviceStatus.get(intent.device);
                         deviceStatus.set(intent.device, { ...prior, attempts: intent.attempt, error: ok ? null : lastAction });

@@ -417,3 +417,79 @@ test('a clock set back after a write does not stall the app', async t => {
     await app.tick(20000);
     assert(car.sent.length > requests, 'the control loop keeps running');
 });
+
+// --- 0.6.9: heaters driven by the BDC (G21) are switched OFF with their setting ---
+function g21() {
+    const car = g30(), physical = car.physical, hook = r => car.bdcHook && car.bdcHook(r);
+    const seat = { 0xE432: 0, 0xE430: 0 };
+    car.seat = seat;
+    car.physical = async (addr, sid, data) => {
+        const did = (data[0] << 8) | data[1];
+        if (addr === 0x6D || addr === 0x6E) return null;
+        const early = hook({ addr, sid, did, data });
+        if (early !== undefined) return early;
+        if (addr === 0x40 && did === 0xF150) return pos(did, 0x0F, 0x26, 0x80);
+        if (addr !== 0x40 || !(did in seat)) return physical(addr, sid, data);
+        if (sid === 0x22) return pos(did, seat[did] ? 1 : 0, seat[did], 20, 20, 0, 0, 0, 0, 0);
+        car.sent.push({ addr, sid, did, data: Array.from(data), at: Date.now() });
+        seat[did] = data[2];
+        return [0x6E, data[0], data[1]];
+    };
+    return car;
+}
+async function g21Heating(t) {
+    const app = boot(t, g21(), { wheelAuto: true, wheelMins: 10, seatMins: 10, testNextStartup: false });
+    await app.tick(1000);
+    await ignition(app, 85000);
+    const of = did => app.writes(0x40).filter(w => w.did === did).map(w => w.data[2]);
+    app.log = () => ({ wheel: of(0xD074), driver: of(0xE432), passenger: of(0xE430) });
+    assert.deepEqual(app.log(), { wheel: [240], driver: [3], passenger: [3] }, 'all three heat');
+    return app;
+}
+
+for (const [key, name] of [['wheelAuto', 'wheel'], ['seatDriver', 'driver'], ['seatPassenger', 'passenger']])
+    test('G21: turning off ' + key + ' while heating switches OFF only that heater', async t => {
+        const app = await g21Heating(t);
+        app.settings.set(key, false);
+        await app.tick(15000);
+        const expected = { wheel: [240], driver: [3], passenger: [3] };
+        expected[name].push(0);
+        assert.deepEqual(app.log(), expected);
+        assert.equal(app.events('HEATER DISABLED').length, 1);
+        app.settings.set(key, true);
+        await app.tick(300000);
+        assert.deepEqual(app.log()[name], expected[name], 'no renewal and no second start this ignition');
+        const others = Object.assign({}, app.log());
+        delete others[name];
+        assert(Object.values(others).every(w => w.length >= 2 && !w.includes(0)), 'the others are renewed');
+    });
+
+test('G21: turning off Automatic heating sends OFF for all, also when the transport is busy at first', async t => {
+    const app = await g21Heating(t);
+    const until = Date.now() + 20000;
+    app.car.bdcHook = r => r.addr === 0x40 && Date.now() < until ? refuse() : undefined;
+    app.settings.set('autoEnabled', false);
+    await app.tick(15000);
+    assert.deepEqual(app.log(), { wheel: [240], driver: [3], passenger: [3] });
+    await app.tick(30000);
+    assert.deepEqual(app.log(), { wheel: [240, 0], driver: [3, 0], passenger: [3, 0] });
+    await app.tick(300000);
+    assert.deepEqual(app.log(), { wheel: [240, 0], driver: [3, 0], passenger: [3, 0] }, 'nothing after that');
+    assert.equal(app.events('STOP UNCONFIRMED').length, 0);
+});
+
+test('G21: a seat level changed by hand is left alone when Automatic heating is turned off', async t => {
+    const app = await g21Heating(t);
+    app.car.seat[0xE432] = 1;
+    app.settings.set('autoEnabled', false);
+    await app.tick(30000);
+    assert.deepEqual(app.log(), { wheel: [240, 0], driver: [3], passenger: [3, 0] });
+    assert.equal(app.car.seat[0xE432], 1);
+});
+
+test('G21: Automatic heating off before the start: nothing is ever written', async t => {
+    const app = boot(t, g21(), { autoEnabled: false, wheelAuto: true, testNextStartup: false });
+    await app.tick(1000);
+    await ignition(app, 150000);
+    assert.equal(app.writes(0x40).length, 0);
+});

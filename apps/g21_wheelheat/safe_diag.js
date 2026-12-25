@@ -73,8 +73,9 @@ class SafeDiag {
         if (this.sinceWrite() < 3000) return '3s cooldown active';
         return '';
     }
-    autoWriteReady(did) {
-        if (this.ctx.settings.get('autoEnabled') !== true) return 'Automatic heating disabled in Settings';
+    /** off: switching OFF stays allowed after AutoHeat was disabled. */
+    autoWriteReady(did, off = false) {
+        if (!off && this.ctx.settings.get('autoEnabled') !== true) return 'Automatic heating disabled in Settings';
         if (!this.online) return 'TASU/ECU unavailable';
         if (!this.motionKnown) return 'Vehicle speed unavailable or stale';
         if (!this.verifiedFor(did)) return 'Read target BDC DID first';
@@ -270,7 +271,10 @@ class SafeDiag {
         this.lastWriteAttempted = false;
         if (this.busy) { this.info = 'BDC busy'; return false; }
         const did = (data[0] << 8) | data[1];
-        const reason = this.autoWriteReady(did);
+        // OFF is recognised by the payload itself (seconds or level 0), so an ON
+        // can never pass as OFF.
+        const off = data[2] === 0;
+        const reason = this.autoWriteReady(did, off);
         if (reason) { this.info = reason; return false; }
         this.busy = true;
         this.info = 'Sending ' + label + ' to BDC ...';
@@ -280,7 +284,7 @@ class SafeDiag {
             this.invalidate(did);
             const u = await this.request(this.target, 0x2E, data, 2300,
                 replyTo(0x2E, data), { maxRetries: 0 }, () => this.motionKnown &&
-                    this.ctx.settings.get('autoEnabled') === true && allowed());
+                    (off || this.ctx.settings.get('autoEnabled') === true) && allowed());
             if (u && u[0] === 0x6E && u[1] === data[0] && u[2] === data[1]) {
                 this.info = label + ': BDC acknowledged (physical result unverified)';
                 this.lastWriteAt = Date.now();

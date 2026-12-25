@@ -1,5 +1,12 @@
 # Heating Comfort changelog
 
+## 0.6.9
+
+- Fix (cars whose steering wheel or seats are heated by the BDC, e.g. G21): turning off **Steering wheel heating** or a seat's heating setting while it heats now switches that heater OFF. Before, it kept heating, including renewals, until the configured time ended.
+- Fix: turning off **Automatic heating** while heating now sends OFF for the heaters the app switched on. Before, the OFF was refused because the setting was already off, and the BDC timer ran on for up to 4 minutes. ON commands still require the setting.
+- An OFF at the end of the heating time that fails is repeated like STOP (up to 3 tries; one the head unit turned away does not count). Before, it was sent only once.
+- Checked with offline simulations only, not in a car.
+
 ## 0.6.8
 
 Report from a G30 (#30): the head unit's diagnostic transport repeatedly answered `APP_REQUEST_TEMPORARILY_NOT_ACCEPTED`. Such a request is turned away before it reaches the car. The seat code did not change between 0.6.5 and 0.6.7; these weaknesses already existed and show up when the transport is busy. Why it was busy in that car is not known. Checked with offline simulations only, not in a car.

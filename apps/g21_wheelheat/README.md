@@ -70,6 +70,10 @@ manually tested SMFA level 2, OFF and the renewable timeout on a 2021 G05. See
 [issue #2](https://github.com/NamelsMissing/mgu-apps/issues/2)
 and [the diagnostic definitions](../../docs/sgbd-seat-heating.md).
 
+Turning off **Automatic heating**, **Steering wheel heating** or a seat's heating setting while it heats sends
+OFF for the heaters the app switched on, also when they run through the BDC (0.6.9). They do not start again
+before the next eligible ignition.
+
 The "Test next ignition ON" switch also works while the app is already running, and it applies
 to exactly one ignition. It stays on until it is used (0.6.8) and can be switched off again before that.
 
