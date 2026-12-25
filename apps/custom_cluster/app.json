@@ -2,7 +2,7 @@
   "id": "custom_cluster",
   "title": "Custom Cluster",
   "description": "Own KOMBI layouts (round dials with an animated GIF in the centre, Live Cockpit, G21, 6WB, ...): colour from the ambient light, driving mode or palette; diesel or petrol rev counter; parked or also while driving; live preview, diagnostics and crash guard.",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "vendor": "custom",
   "loggingId": "OAQ7",
   "iconGlyph": "CC",
@@ -253,11 +253,87 @@
       "options": [
         [
           "rpm",
-          "Engine speed (idle = first frame, red zone = last)"
+          "Engine speed (idle = first frame, set speed = last)"
         ],
         [
           "time",
           "Its own timing (plays in a loop)"
+        ]
+      ]
+    },
+    {
+      "key": "centreFullRpm",
+      "label": "Animation at 100 % from",
+      "group": "Centre animation",
+      "type": "choice",
+      "default": "auto",
+      "when": {
+        "centreFollow": "rpm"
+      },
+      "options": [
+        [
+          "auto",
+          "Auto (80 % of the speed where the red zone starts)"
+        ],
+        [
+          "1500",
+          "1500 rpm"
+        ],
+        [
+          "1750",
+          "1750 rpm"
+        ],
+        [
+          "2000",
+          "2000 rpm"
+        ],
+        [
+          "2250",
+          "2250 rpm"
+        ],
+        [
+          "2500",
+          "2500 rpm"
+        ],
+        [
+          "2750",
+          "2750 rpm"
+        ],
+        [
+          "3000",
+          "3000 rpm"
+        ],
+        [
+          "3500",
+          "3500 rpm"
+        ],
+        [
+          "4000",
+          "4000 rpm"
+        ],
+        [
+          "4500",
+          "4500 rpm"
+        ],
+        [
+          "5000",
+          "5000 rpm"
+        ],
+        [
+          "5500",
+          "5500 rpm"
+        ],
+        [
+          "6000",
+          "6000 rpm"
+        ],
+        [
+          "6500",
+          "6500 rpm"
+        ],
+        [
+          "7000",
+          "7000 rpm"
         ]
       ]
     },

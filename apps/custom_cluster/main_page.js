@@ -40,6 +40,7 @@ function drawMiniature(cv, t, m) {
         const ci = m.centre || {};
         cv.text('CENTRE ANIMATION', kx(960), ky(300), 17, '#e8eef4', { align: 'center', font: 'bold', spacing: 1.2, literal: true });
         cv.text(String(ci.loading ? 'loading GIF ...' : ci.status || 'not loaded').slice(0, 44), kx(960), ky(300) + 22, 13, '#9fb2c4', { align: 'center', literal: true });
+        if (ci.full) cv.text(String(ci.full), kx(960), ky(300) + 58, 13, '#9fb2c4', { align: 'center', literal: true });
         if (ci.error) cv.text(String(ci.error).slice(0, 46), kx(960), ky(300) + 40, 12, '#ffb35a', { align: 'center', literal: true });
     }
     if (win) {

@@ -265,7 +265,7 @@
       "id": "custom_cluster",
       "kind": "app",
       "title": "Custom Cluster",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "path": "apps/custom_cluster",
       "icon": "icon.png",
       "mguHmi": [

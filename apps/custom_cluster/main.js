@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Custom Cluster 0.9.1 - KOMBI-only test control and lightweight main status page.
+ * Custom Cluster 0.9.2 - KOMBI-only test control and lightweight main status page.
  * Stock is the default. Real values only can reach cluster-render; emulator
  * and demo values stay exclusively on the centre-screen preview.
  */
@@ -191,6 +191,7 @@ mgu.run({
                 centreMotion: ['always', 'hide'].indexOf(settings.get('centreMotion')) >= 0 ? settings.get('centreMotion') : 'parked',
                 centreAnim: String(settings.get('centreAnim') || 'own'),
                 centreFollow: settings.get('centreFollow') === 'time' ? 'time' : 'rpm',
+                centreFullRpm: String(settings.get('centreFullRpm') || 'auto'),
                 centreGlow: settings.get('centreGlow') !== false,
                 tankLitres: Number(settings.get('tankLitres')) || 59,
                 rpm: rpmScale(),
@@ -558,7 +559,8 @@ mgu.run({
                     fuelL:previewData&&previewData.demo?42:cluster.extra.fuelL});
                 const rpm=rpmScale();
                 renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Maps app: '+waze.status,cover:settings.get('coverOriginal')!==false,centreView:centreView(),
-                    rpm,tankLitres:Number(settings.get('tankLitres'))||59,centre:{wanted:centreWanted(),loading:mediaLoading,status:media.status,error:media.error,notice:mediaNotice,lastImport:media.lastImport},
+                    rpm,tankLitres:Number(settings.get('tankLitres'))||59,centre:{wanted:centreWanted(),loading:mediaLoading,status:media.status,error:media.error,notice:mediaNotice,lastImport:media.lastImport,
+                        full:st.centreFollow==='rpm'?'100 % from '+st.centreFullRpm+' rpm'+(String(settings.get('centreFullRpm')||'auto')==='auto'?' (auto)':''):''},
                     colorSource:settings.get('colorMode')==='ambient'?['Ambient light',ambientName]:
                         settings.get('colorMode')==='drive'?['Driving mode',DRIVE_NAMES[driveModeName]||driveModeName]:
                         ['Colour source',settings.get('colorMode')==='cycle'?'colour cycle':settings.get('colorMode')==='rgb'?'custom RGB':'palette'],

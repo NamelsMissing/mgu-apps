@@ -135,7 +135,7 @@ try {
     c.setCentreSource(() => entry);
     const opts = (more) => Object.assign({ layout: 'fseries', panelTestMode: 'selected_layout', panelTarget: 'panel', accent: 'm',
         colorMode: 'palette', colorBrightness: 100, wazeMap: 'auto', enablePanelTests: true, kombiAuto: 'always',
-        coverOriginal: true, centreView: 'auto', centreMotion: 'parked', centreAnim: 'drift', tankLitres: 59,
+        coverOriginal: true, centreView: 'auto', centreMotion: 'parked', centreFollow: 'rpm', centreFullRpm: 'auto', centreAnim: 'drift', tankLitres: 59,
         rpm: { max: 5000, red: 4500 } }, more || {});
     c.settings(opts());
     assert.strictEqual(c.status().autoMode, 'always', '0.8.1 reported "always" as off');
@@ -179,6 +179,18 @@ try {
     for (let i = 0; i < 4; i++) step(250, () => c.sample({ speed: 0, rpm: 800, stage: 'N', gear: 0, oil: 70, coolant: 80, receivedAt: { speed: clock, rpm: clock } }));
     for (let i = 0; i < 40; i++) { clock += 33; c.tickAnimation(clock); }
     assert.strictEqual(lastFrame(), 0, 'idle: first frame');
+    // 0.9.2: "100 % from 2000 rpm" applies to the shown layout at once, without a rebuild.
+    const at2000 = () => { for (let i = 0; i < 4; i++) step(250, () => c.sample({ speed: 0, rpm: 2000, stage: 'N', gear: 0, oil: 70, coolant: 80, receivedAt: { speed: clock, rpm: clock } }));
+        for (let i = 0; i < 40; i++) { clock += 33; c.tickAnimation(clock); } return lastFrame(); };
+    const partly = at2000(), layersBefore = fake.made.length;
+    assert.ok(partly > 0 && partly < entry.atlas.frames - 1, 'auto: 2000 rpm is only part of the way');
+    assert.strictEqual(c.status().centreFullRpm, 3600);
+    c.settings(opts({ centreFullRpm: '2000' }));
+    assert.strictEqual(c.status().panelActive, true, 'layout stays up');
+    assert.strictEqual(at2000(), entry.atlas.frames - 1, '2000 rpm: last frame');
+    assert.strictEqual(fake.made.length, layersBefore, 'no layer rebuilt');
+    c.settings(opts());
+    assert.strictEqual(at2000(), partly, 'back to auto');
     // ... and freezes while driving (default).
     for (let i = 0; i < 3; i++) step(250, () => c.sample({ speed: 30, rpm: 1500, stage: 'D', gear: 2, oil: 70, coolant: 80, receivedAt: { speed: clock, rpm: clock } }));
     assert.strictEqual(c.status().panelActive, true, 'kept while driving (always)');

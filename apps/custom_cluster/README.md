@@ -1,4 +1,13 @@
-# Custom Cluster 0.9.1 — BMW G21 / MGU iDrive 7
+# Custom Cluster 0.9.2 — BMW G21 / MGU iDrive 7
+
+
+## 0.9.2 — choose the engine speed for 100 % of the animation
+
+New setting *Animation at 100 % from* (used with *Centre animation follows → Engine speed*):
+- **1500 ... 7000 rpm:** the last frame is reached at this speed and stays above it; e.g. 2000 rpm = fully played at 2000 and higher. From idle (900 rpm) up to it the frames are spread evenly.
+- **Auto (default):** 80 % of the speed where the red zone of the selected rev-counter scale starts: diesel 3600, petrol 5200, high-revving 5760 rpm. In 0.9.1 the last frame came only at the start of the red zone.
+- A change applies at once, without rebuilding the layout. The main page shows the speed in use.
+Not verified on the car.
 
 
 ## 0.9.1 — the centre animation follows the engine speed

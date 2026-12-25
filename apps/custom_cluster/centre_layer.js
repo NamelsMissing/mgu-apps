@@ -14,11 +14,21 @@
  */
 const { frameAt } = require('./centre_media.js');
 const RPM_TAU_MS = 110;   // same easing as the needles (gauge_motion.js)
-/** 0.9.1: engine speed -> 0..1 for the frame: idle (900 rpm) = first frame, red zone = last. */
-function rpmFraction(rpm, scale) {
+const IDLE_RPM = 900, AUTO_SHARE = 0.8;
+/**
+ * 0.9.2: engine speed at which the last frame (100 %) is reached, setting centreFullRpm:
+ * a fixed value, or 'auto' = 80 % of the usable range, i.e. of the speed where the red
+ * zone of the selected rev-counter scale starts (diesel 3600, petrol 5200, high 5760).
+ */
+function fullRpm(choice, scale) {
+    const n = Number(choice);
+    if (Number.isFinite(n) && n >= 1000 && n <= 9000) return n;
+    return Math.round(((scale && (scale.red || scale.max)) || 4500) * AUTO_SHARE);
+}
+/** Engine speed -> 0..1 for the frame: idle (900 rpm) = first frame, fullRpm() and above = last. */
+function rpmFraction(rpm, scale, choice) {
     if (typeof rpm !== 'number' || !Number.isFinite(rpm) || rpm < 0) return null;
-    const top = (scale && (scale.red || scale.max)) || 4500, idle = 900;
-    return Math.max(0, Math.min(1, (rpm - idle) / Math.max(500, top - idle)));
+    return Math.max(0, Math.min(1, (rpm - IDLE_RPM) / Math.max(100, fullRpm(choice, scale) - IDLE_RPM)));
 }
 
 const FS = `#version 100
@@ -104,7 +114,7 @@ class CentreLayer {
     }
     /**
      * mode: 'play' | 'freeze' | 'hide'. rpmFraction (0..1 or null): 0.9.1, the frame
-     * follows the engine speed (first frame at idle, last at the red zone), eased like
+     * follows the engine speed (first frame at idle, last at fullRpm()), eased like
      * the needles; null plays the GIF by its own timing. Sends u_frame only when the
      * frame changes. Returns the frame shown.
      */
@@ -128,4 +138,4 @@ class CentreLayer {
     }
 }
 
-module.exports = { CentreLayer, fitRect, FS, rpmFraction };
+module.exports = { CentreLayer, fitRect, FS, rpmFraction, fullRpm };

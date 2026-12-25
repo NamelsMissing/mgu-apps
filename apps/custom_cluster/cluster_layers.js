@@ -9,7 +9,7 @@ const Intro = require('./intro_shader.js');
 const Panels = require('./layout_panels.js');
 const Dials = require('./sixwb_dials.js');
 const FSeries = require('./fseries_dials.js');
-const { CentreLayer, rpmFraction } = require('./centre_layer.js');
+const { CentreLayer, rpmFraction, fullRpm } = require('./centre_layer.js');
 const { VehicleState } = require('./vehicle_state.js');
 const INTRO_LAB = false;   // see startShow(): intro disabled after the 0.7.1 KOMBI restart
 const ANIM_MS = 33;   // ~30 Hz: intro clock and gauge easing, only while shown
@@ -677,7 +677,7 @@ class ClusterLayers {
             }
             if (this.motion) this.motion.tick(now);
             if (this.centre) this.centre.tick(now, this.centrePlayMode(),
-                this.options.centreFollow === 'time' ? null : rpmFraction(this.data.rpm, this.options.rpm));
+                this.options.centreFollow === 'time' ? null : rpmFraction(this.data.rpm, this.options.rpm, this.options.centreFullRpm));
         } catch (e) {
             this.disarm('Animation failed: ' + String(e && e.message || e));
         }
@@ -965,6 +965,7 @@ class ClusterLayers {
             centreName: this.centre ? this.centre.entry.name : '', centreFrame: this.centre ? this.centre.frame : null,
             centreFrames: this.centre ? this.centre.atlas.frames : 0, centrePlay: this.centre ? this.centrePlayMode() : '',
             centreFollow: this.options.centreFollow === 'time' ? 'time' : 'rpm',
+            centreFullRpm: fullRpm(this.options.centreFullRpm, this.options.rpm),
             centreError: this.centreError, assetRefs: this.assetRefs.slice(),
             vehicleState: this.vehicle.text(), vehicleHold: this.vehicle.hold(), quarantine: this.quarantine,
             rpmMax: (this.options.rpm && this.options.rpm.max) || null,
