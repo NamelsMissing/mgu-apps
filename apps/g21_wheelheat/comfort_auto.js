@@ -20,6 +20,9 @@ const SEAT_MODULE_MAX_RENEW_AGE_MS = 90000;
 const START_WINDOW_MS = 120000;
 const START_RETRY_DELAYS = [2000, 5000, 10000, 20000, 30000];
 const START_MAX_ATTEMPTS = START_RETRY_DELAYS.length + 1;
+// Nothing was sent (head-unit transport busy, a guard not ready for a moment):
+// ask again soon without using up an attempt. The start window still limits it.
+const UNSENT_RETRY_MS = 3000;
 
 class ComfortAuto {
     constructor() {
@@ -142,7 +145,7 @@ class ComfortAuto {
         return a && !a.pending ? Math.max(0, Math.ceil((a.deadline - now) / 1000)) : 0;
     }
     /** Feed the ECU acknowledgement back into the scheduling decision. */
-    acknowledge(intent, ok, now, retryable) {
+    acknowledge(intent, ok, now, retryable, unsent) {
         const s = this.active.get(intent.device);
         if (!s) return;
         if (intent.type === 'ON') {
@@ -154,6 +157,9 @@ class ComfortAuto {
                 s.nextRenewAt = s.on.viaSeatModule ?
                     (s.deadline > now + SEAT_MODULE_MAX_RENEW_AGE_MS ? now + SEAT_MODULE_RENEW_MS : Infinity) :
                     (s.duration > SEGMENT_SECONDS ? now + intent.data.seconds * 1000 - RENEW_EARLY_MS : Infinity);
+            } else if (retryable && unsent && now + UNSENT_RETRY_MS < s.startUntil) {
+                s.attempts--;
+                s.nextAttemptAt = now + UNSENT_RETRY_MS;
             } else if (retryable && s.attempts < START_MAX_ATTEMPTS &&
                 now + START_RETRY_DELAYS[s.attempts - 1] < s.startUntil) {
                 s.nextAttemptAt = now + START_RETRY_DELAYS[s.attempts - 1];
@@ -164,13 +170,16 @@ class ComfortAuto {
         }
         if (intent.type === 'EXTEND') {
             if (s.on.viaSeatModule) {
-                if (!ok) this.active.delete(intent.device);
+                // retryable: the seat still runs on the previous command and no
+                // renewal was sent; ask again before that command expires.
+                if (!ok && retryable) s.nextRenewAt = now + UNSENT_RETRY_MS;
+                else if (!ok) this.active.delete(intent.device);
                 else s.nextRenewAt = s.deadline > now + SEAT_MODULE_MAX_RENEW_AGE_MS ? now + SEAT_MODULE_RENEW_MS : Infinity;
                 return;
             }
             s.nextRenewAt = ok
                 ? now + intent.data.seconds * 1000 - RENEW_EARLY_MS
-                : now + RENEW_RETRY_MS;
+                : now + (unsent ? UNSENT_RETRY_MS : RENEW_RETRY_MS);
         }
     }
 }

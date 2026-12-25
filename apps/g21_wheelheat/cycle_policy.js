@@ -25,6 +25,8 @@ const MIN_DOWN_MS = 120000;            // MGU/process must really have been down
 const RESUME_MS = 120000;              // same as the AutoHeat start window
 const PLAUSIBLE_CLOCK = 1.7e12;        // 2023-11; below: clock not yet synced
 const FUTURE_LIMIT_MS = 24 * 3600000;
+const OWN_NAMES = ['Steering wheel', 'Driver seat', 'Passenger seat', 'Rear window', 'Windscreen defrost'];
+const OWN_MAX_MS = 31 * 60000;
 
 function minutes(value) {
     const n = Number(value);
@@ -97,6 +99,16 @@ class VehicleCycle {
             const state = p.channels && p.channels[name];
             if (typeof state === 'string' && ['sent', 'confirmed', 'manual'].includes(state))
                 this.channels[name] = state;
+        }
+        // What this app itself switched ON and how long that command can last.
+        // Kept across ignition changes and restarts, so the app does not
+        // mistake its own heating for a manual one.
+        this.own = {};
+        for (const name of OWN_NAMES) {
+            const o = p.own && p.own[name];
+            if (o && validAt(o.at) && validAt(o.ends) && validAt(o.until) && Number.isInteger(o.level) &&
+                o.until > o.at && o.until - o.at <= OWN_MAX_MS)
+                this.own[name] = { at: o.at, ends: o.ends, until: o.until, level: o.level };
         }
         this.offMinutes = minutes(offMinutes);
         this.testBypass = !!testBypass;
@@ -329,6 +341,19 @@ class VehicleCycle {
         return true;
     }
 
+    /** Our own ON command: `ends` = earliest, `until` = latest moment at which
+     * the heater switches itself off (or our timer does). */
+    claim(name, level, at, ends, until) { this.own[name] = { at, ends, until, level }; }
+    disown(name) {
+        if (!this.own[name]) return false;
+        delete this.own[name];
+        return true;
+    }
+    owned(name, level, now) {
+        const o = this.own[name];
+        return o && o.level === level && now >= o.at && now < o.until ? o : null;
+    }
+
     canStart() {
         return this.mode === 'on' && this.eligible && this.usedOnAt !== this.onAt &&
             this.cancelledOnAt !== this.onAt;
@@ -387,7 +412,7 @@ class VehicleCycle {
         return { v: 2, offAt: this.offAt, onAt: this.onAt,
             usedOnAt: this.usedOnAt, cancelledOnAt: this.cancelledOnAt,
             eligibleOnAt: this.eligibleOnAt, aliveAt: this.aliveAt,
-            channels: { ...this.channels } };
+            channels: { ...this.channels }, own: { ...this.own } };
     }
 }
 

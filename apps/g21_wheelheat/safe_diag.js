@@ -5,6 +5,12 @@
 const { Diag, hex, NRC, replyTo } = require('./kit/diag');
 const E = require('./ecu_profile');
 const W = require('./window_heat');
+// The head unit's transport turned the request away: it was NOT sent to the
+// car, so asking again is not a repeated command (same rule as Light Show).
+const REFUSED_RE = /transport refused: .*(TEMPORARILY_NOT_ACCEPTED|BUSY)/i;
+const REFUSED_PAUSES = [250, 500, 1000];
+const refused = e => REFUSED_RE.test(String(e && e.message || e));
+const pause = ms => new Promise(r => setTimeout(r, ms));
 class SafeDiag {
     constructor(ctx, target, probeDid) {
         this.ctx = ctx;
@@ -64,7 +70,7 @@ class SafeDiag {
         if (!this.online) return 'TASU/ECU unavailable';
         if (!this.verifiedFor(did)) return 'Read target DID first (max. 60s)';
         if (!this.parked) return 'Vehicle standstill not confirmed';
-        if (Date.now() - this.lastWriteAt < 3000) return '3s cooldown active';
+        if (this.sinceWrite() < 3000) return '3s cooldown active';
         return '';
     }
     autoWriteReady(did) {
@@ -72,10 +78,31 @@ class SafeDiag {
         if (!this.online) return 'TASU/ECU unavailable';
         if (!this.motionKnown) return 'Vehicle speed unavailable or stale';
         if (!this.verifiedFor(did)) return 'Read target BDC DID first';
-        if (Date.now() - this.lastWriteAt < 3000) return '3s cooldown active';
+        if (this.sinceWrite() < 3000) return '3s cooldown active';
         return '';
     }
     cancel() { this.pending = null; }
+    /** Milliseconds since the last write. The MGU clock may be set back after
+     * boot; a write "in the future" must not block or delay anything. */
+    sinceWrite() {
+        const ms = Date.now() - this.lastWriteAt;
+        if (ms >= 0) return ms;
+        this.lastWriteAt = 0;
+        return Infinity;
+    }
+    /** One physical request. Only a request the transport refused is repeated
+     * (bounded, about 2 s); `allowed` is checked again before each repeat. A
+     * request that may have reached the car is never repeated here. */
+    async request(target, sid, data, timeoutMs, accept, options, allowed) {
+        for (let i = 0; ; i++) {
+            try { return await this.diag.physical(target, sid, data, timeoutMs, accept, options); }
+            catch (e) {
+                if (!refused(e) || i >= REFUSED_PAUSES.length) throw e;
+                await pause(REFUSED_PAUSES[i]);
+                if (!this.online || (allowed && !allowed())) throw e;
+            }
+        }
+    }
     async read(did, options) {
         this.cancel();
         this.lastReadNrc = null;
@@ -85,7 +112,7 @@ class SafeDiag {
         this.busy = true;
         const data = [did >> 8, did & 255];
         try {
-            const u = await this.diag.physical(this.target, 0x22, data, 2300, replyTo(0x22, data),
+            const u = await this.request(this.target, 0x22, data, 2300, replyTo(0x22, data),
                 Object.assign({}, options, { maxRetries: 0 }));
             if (u && u.length > 3 && u[0] === 0x62 && u[1] === data[0] && u[2] === data[1]) {
                 this.verifiedAt[did] = Date.now();
@@ -120,7 +147,7 @@ class SafeDiag {
         const data = [did >> 8, did & 255];
         try {
             // null = no reply within 1.5 s; transport errors are thrown.
-            return await this.diag.physical(addr, 0x22, data, 1500, replyTo(0x22, data), { maxRetries: 0 });
+            return await this.request(addr, 0x22, data, 1500, replyTo(0x22, data), { maxRetries: 0 });
         } finally { this.busy = false; }
     }
     /** IHKA 22 F150 identification for the window heaters. Read-only. */
@@ -130,7 +157,7 @@ class SafeDiag {
         this.busy = true;
         const data = [W.DID_ID >> 8, W.DID_ID & 255];
         try {
-            const u = await this.diag.physical(W.IHKA, 0x22, data, 2300, W.acceptRead(W.DID_ID),
+            const u = await this.request(W.IHKA, 0x22, data, 2300, W.acceptRead(W.DID_ID),
                 { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 });
             const index = u && u[0] === 0x62 ? W.indexOf(Array.from(u).slice(3)) : null;
             if (index) return { ok: true, index, raw: bytes(u) };
@@ -145,7 +172,7 @@ class SafeDiag {
         this.busy = true;
         const data = [W.DID_STATUS >> 8, W.DID_STATUS & 255];
         try {
-            const u = await this.diag.physical(W.IHKA, 0x22, data, 2300, W.acceptStatus,
+            const u = await this.request(W.IHKA, 0x22, data, 2300, W.acceptStatus,
                 { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 });
             if (u && u[0] === 0x62 && u.length > 3)
                 return { ok: true, status: W.decodeStatus(Array.from(u).slice(3)), raw: bytes(u) };
@@ -154,7 +181,8 @@ class SafeDiag {
         finally { this.busy = false; }
     }
     /** Virtual climate-panel button: 31 01 A126 KEY 01, then always KEY 00.
-     * Requires the AutoHeat opt-in. Returns the key states of the press reply. */
+     * Requires the AutoHeat opt-in. Returns the key states of the press reply.
+     * releaseOk is only set when the press may have reached the car. */
     async pressIhkaKey(key, mode = {}) {
         // Switching OFF is always allowed, also after AutoHeat was disabled.
         if (!mode.off && this.ctx.settings.get('autoEnabled') !== true)
@@ -164,16 +192,20 @@ class SafeDiag {
         if (![W.WINDOWS.rear.key, W.WINDOWS.front.key].includes(key)) throw new RangeError('Unsupported climate key');
         this.busy = true;
         const opts = { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 };
-        const send = pressed => this.diag.physical(W.IHKA, 0x31, W.pressRequest(key, pressed), 2300, W.acceptRoutine, opts);
+        const send = pressed => this.request(W.IHKA, 0x31, W.pressRequest(key, pressed), 2300, W.acceptRoutine, opts);
         let pressed = null, released = null, error = '', attempts = 0;
         try {
-            try { pressed = await send(true); } catch (e) { error = String(e.message || e); }
+            try { pressed = await send(true); } catch (e) {
+                error = String(e.message || e);
+                // Never sent: nothing to release and no attempt used up.
+                if (refused(e)) return { ok: false, error };
+            }
             // A key that is never released stays "held" in the IHKA and blocks the
             // physical button too: release up to three times until it is confirmed.
             for (const gap of [250, 500, 1000]) {
                 await new Promise(r => setTimeout(r, gap));
                 attempts++;
-                try { released = await send(false); } catch (e) { released = null; error = error || String(e.message || e); }
+                try { released = await send(false); } catch (e) { released = null; }
                 if (released && released[0] === 0x71) break;
             }
         } finally { this.busy = false; }
@@ -195,7 +227,7 @@ class SafeDiag {
         this.busy = true;
         let reply = null, error = '';
         try {
-            reply = await this.diag.physical(W.IHKA, 0x31, W.pressRequest(key, false), 2300, W.acceptRoutine,
+            reply = await this.request(W.IHKA, 0x31, W.pressRequest(key, false), 2300, W.acceptRoutine,
                 { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 });
         } catch (e) { error = String(e.message || e); }
         finally { this.busy = false; }
@@ -231,7 +263,7 @@ class SafeDiag {
      * No simulator or unknown-speed command is ever sent to the vehicle.
      * Returns true only on a positive 0x6E reply (not proof of physical heat).
      */
-    async autoWrite(data, label, beforeWrite = () => true) {
+    async autoWrite(data, label, beforeWrite = () => true, allowed = () => true) {
         // Never carry an older ECU NRC into a new attempt that is rejected
         // locally by the readiness gate (e.g. a stale speed signal).
         this.lastNrc = null;
@@ -246,8 +278,9 @@ class SafeDiag {
             if (!beforeWrite()) { this.info = "Could not persist command reservation"; return false; }
             this.lastWriteAttempted = true;
             this.invalidate(did);
-            const u = await this.diag.physical(this.target, 0x2E, data, 2300,
-                replyTo(0x2E, data), { maxRetries: 0 });
+            const u = await this.request(this.target, 0x2E, data, 2300,
+                replyTo(0x2E, data), { maxRetries: 0 }, () => this.motionKnown &&
+                    this.ctx.settings.get('autoEnabled') === true && allowed());
             if (u && u[0] === 0x6E && u[1] === data[0] && u[2] === data[1]) {
                 this.info = label + ': BDC acknowledged (physical result unverified)';
                 this.lastWriteAt = Date.now();
@@ -255,7 +288,10 @@ class SafeDiag {
             }
             if (u && u[0] === 0x7F && u[1] === 0x2E) this.lastNrc = u[2];
             this.info = label + ': ' + errorFor(u);
-        } catch (e) { this.info = label + ': ' + String(e.message || e); }
+        } catch (e) {
+            this.info = label + ': ' + String(e.message || e);
+            if (refused(e)) this.lastWriteAttempted = false; // turned away, not sent
+        }
         finally { this.busy = false; }
         return false;
     }
@@ -268,16 +304,19 @@ class SafeDiag {
             E.isModuleHeatLevel(action) && (expectedLevel === 0 || expectedLevel === action);
         if (!module || !valid) throw new RangeError('Unsupported seat module, action or readback level');
         const starting = action !== 0 && expectedLevel === 0;
-        const ready = () => this.online && this.motionKnown && allowed() &&
-            (action === 0 || this.ctx.settings.get(module.seatSetting) === true &&
-                this.ctx.settings.get('autoEnabled') === true) &&
-            Date.now() - this.lastWriteAt >= 3000;
-        if (this.busy || !ready()) return { state: 'blocked', detail: 'Diagnostic guards not ready' };
+        const notReady = () => !this.online ? 'TASU unavailable' :
+            !this.motionKnown ? 'vehicle speed unavailable or stale' :
+            !allowed() || (action !== 0 && (this.ctx.settings.get(module.seatSetting) !== true ||
+                this.ctx.settings.get('autoEnabled') !== true)) ? 'start conditions or settings changed' :
+            this.sinceWrite() < 3000 ? '3s cooldown active' : '';
+        const ready = () => !notReady();
+        if (this.busy || !ready()) return { state: 'blocked',
+            detail: 'Diagnostic guards not ready (' + (this.busy ? 'diagnostic channel busy' : notReady()) + ')' };
 
         this.busy = true;
         const options = { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 };
         const request = (sid, data) =>
-            this.diag.physical(module.addr, sid, data, 1500, replyTo(sid, data), options);
+            this.request(module.addr, sid, data, 1500, replyTo(sid, data), options, ready);
         const did = [E.MODULE_DID.seat >> 8, E.MODULE_DID.seat & 255];
         let sentAt = null;
         try {
@@ -292,27 +331,43 @@ class SafeDiag {
                     return { state: coded.state === 'ok' ? 'unsupported' : 'unreadable',
                         detail: 'D701 does not confirm 2-circuit seat heating', nrc: coded.nrc };
             }
-            if (!ready()) return { state: 'blocked', detail: 'Conditions changed during identification' };
-            const reply = await request(0x22, did);
-            const read = E.classify(E.MODULE_DID.seat, reply);
-            const decoded = read.state === 'ok' ? E.decodeModuleSeat(read.payload) : null;
-            if (!decoded || !decoded.complete || read.length !== E.D714_LENGTH)
-                return { state: 'unreadable', detail: 'D714 ' + (read.state === 'ok' ?
-                    'invalid seat readback ' + bytes(reply) : errorFor(reply)), nrc: read.nrc };
-            if (decoded.level !== expectedLevel)
-                return { state: 'different', level: decoded.level, detail: 'D714 reports level ' + decoded.level };
-            if (!ready()) return { state: 'blocked', detail: 'Conditions changed during seat readback' };
+            for (let round = 0; ; round++) {
+                if (!ready()) return { state: 'blocked', detail: 'Conditions changed during identification' };
+                const reply = await request(0x22, did);
+                const read = E.classify(E.MODULE_DID.seat, reply);
+                const decoded = read.state === 'ok' ? E.decodeModuleSeat(read.payload) : null;
+                if (!decoded || !decoded.complete || read.length !== E.D714_LENGTH)
+                    return { state: 'unreadable', detail: 'D714 ' + (read.state === 'ok' ?
+                        'invalid seat readback ' + bytes(reply) : errorFor(reply)), nrc: read.nrc };
+                if (decoded.level !== expectedLevel)
+                    return { state: 'different', level: decoded.level, detail: 'D714 reports level ' + decoded.level };
+                if (!ready()) return { state: 'blocked', detail: 'Conditions changed during seat readback' };
 
-            // Action byte and six zeros. The level-2 and OFF frames were
-            // confirmed on the vehicle in #2.
-            if (!beforeWrite()) return { state: "blocked", detail: "Could not persist command reservation" };
-            sentAt = this.lastWriteAt = Date.now();
-            const ack = await request(0x2E, [...did, action, 0, 0, 0, 0, 0, 0]);
-            if (ack && ack[0] === 0x6E && ack[1] === did[0] && ack[2] === did[1])
-                return { state: 'acknowledged', detail: bytes(ack), sentAt };
-            const rejected = ack && ack[0] === 0x7F && ack[1] === 0x2E && ack.length >= 3;
-            return { state: rejected ? 'rejected' : 'unconfirmed', detail: errorFor(ack),
-                nrc: rejected ? ack[2] : null, sentAt };
+                // Action byte and six zeros. The level-2 and OFF frames were
+                // confirmed on the vehicle in #2.
+                if (!beforeWrite()) return { state: "blocked", detail: "Could not persist command reservation" };
+                const previousWriteAt = this.lastWriteAt;
+                sentAt = this.lastWriteAt = Date.now();
+                let ack;
+                try {
+                    ack = await this.diag.physical(module.addr, 0x2E, [...did, action, 0, 0, 0, 0, 0, 0], 1500,
+                        replyTo(0x2E, did), options);
+                } catch (e) {
+                    if (!refused(e)) throw e;
+                    // Not sent. Read the seat again before the next try, so a
+                    // level set by hand in the meantime is never overwritten.
+                    sentAt = null;
+                    this.lastWriteAt = previousWriteAt;
+                    if (round >= REFUSED_PAUSES.length) throw e;
+                    await pause(REFUSED_PAUSES[round]);
+                    continue;
+                }
+                if (ack && ack[0] === 0x6E && ack[1] === did[0] && ack[2] === did[1])
+                    return { state: 'acknowledged', detail: bytes(ack), sentAt };
+                const rejected = ack && ack[0] === 0x7F && ack[1] === 0x2E && ack.length >= 3;
+                return { state: rejected ? 'rejected' : 'unconfirmed', detail: errorFor(ack),
+                    nrc: rejected ? ack[2] : null, sentAt };
+            }
         } catch (e) {
             return { state: sentAt === null ? 'unreadable' : 'unconfirmed',
                 detail: String(e.message || e), sentAt };
@@ -327,4 +382,4 @@ function errorFor(u) {
     if (u[0] === 0x7F) return 'ECU rejected: NRC 0x' + hex(u[2]) + ' (' + (u[2] === 0x25 ? 'no response from subnet component' : NRC[u[2]] || 'unknown') + ')';
     return 'Unexpected ECU reply: ' + bytes(u);
 }
-module.exports = { SafeDiag, bytes };
+module.exports = { SafeDiag, bytes, refused };

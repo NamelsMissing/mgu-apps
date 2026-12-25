@@ -284,3 +284,47 @@ test('the OFF press is sent as OFF (allowed after AutoHeat was disabled)', async
     assert.deepEqual([io.state.rear, io.state.front], [0, 0], 'both OFF after AutoHeat was switched off');
     assert.deepEqual(modes, [false, false, true, true]);
 });
+
+// --- issue #30: the rear window came ON but was "left to driver" ------------
+test('a press that takes effect late is still ours: timer runs and switches OFF', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: T0 });
+    const io = car();
+    const press = io.press, read = io.readStatus;
+    let pressedAt = 0;
+    io.press = async (key, mode) => { pressedAt = pressedAt || Date.now(); return press(key, mode); };
+    io.readStatus = async () => {
+        const r = await read();
+        if (pressedAt && Date.now() - pressedAt < 4000) r.status.rear = 0;
+        return r;
+    };
+    const cfg = { ...CFG, frontWindowAuto: false };
+    const wh = await run(t, io, { seconds: 60, cfg });
+    assert.deepEqual(io.presses, [0x02], 'no second press');
+    assert.equal(wh.channels.rear.state, 'running');
+    for (let s = 61; s <= 400; s++) {
+        t.mock.timers.setTime(T0 + s * 1000);
+        await wh.step({ now: T0 + s * 1000, ignition: T0, vehicleOn: true, startAllowed: true, mayContinue: true,
+            tempC: 2, tempAt: T0 + s * 1000, cfg });
+    }
+    assert.equal(io.state.rear, 0);
+});
+
+test('state unreadable after our press: the app timer still switches OFF', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: T0 });
+    const io = car();
+    const press = io.press;
+    io.press = async (key, mode) => { const r = await press(key, mode); if (io.presses.length === 1) io.readFails = 5; return r; };
+    await run(t, io, { seconds: 400, cfg: { ...CFG, frontWindowAuto: false } });
+    assert.equal(io.state.rear, 0);
+    assert.deepEqual(io.presses, [0x02, 0x02]);
+});
+
+test('an IHKA that stays unreadable at the end is given up without a blind press', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: T0 });
+    const io = car();
+    const read = io.readStatus;
+    io.readStatus = async () => Date.now() > T0 + 300000 ? { ok: false, error: 'No ECU response (timeout)' } : read();
+    const wh = await run(t, io, { seconds: 700, cfg: { ...CFG, frontWindowAuto: false } });
+    assert.deepEqual(io.presses, [0x02]);
+    assert.equal(wh.channels.rear.note, 'OFF unconfirmed');
+});

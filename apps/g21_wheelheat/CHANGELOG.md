@@ -1,5 +1,23 @@
 # Heating Comfort changelog
 
+## 0.6.8
+
+Report from a G30 (#30): the head unit's diagnostic transport repeatedly answered `APP_REQUEST_TEMPORARILY_NOT_ACCEPTED`. Such a request is turned away before it reaches the car. The seat code did not change between 0.6.5 and 0.6.7; these weaknesses already existed and show up when the transport is busy. Why it was busy in that car is not known. Checked with offline simulations only, not in a car.
+
+- A request the transport turned away is repeated up to three times (about 2 s). Before a repeated seat write the seat is read again, so a level set by hand is never overwritten. A command that may have reached the car is still never repeated blindly.
+- Attempts in which nothing was sent no longer use up the six start attempts; the app keeps trying until the 2-minute start window ends. Before, both seats could be given up after about 70 s.
+- `Diagnostic guards not ready` names the reason, and the 3 s pause between two writes is checked against the clock (it could end a moment too early and block the second seat).
+- A seat renewal that could not be sent is repeated while the previous command is still active, instead of ending the seat cycle at once.
+- OFF that could not be sent is repeated (seat modules: until 110 s after the last ON) instead of three tries within a few seconds. Meanwhile the Comfort tab shows `SWITCHING OFF, WAITING FOR ECU` instead of `CYCLE FINISHED`.
+- Rear window / defrost: if the app's own press takes effect late, the app keeps the timer. Before, it could report `already ON, left to driver` and never switch OFF. If the state is unreadable after the press, the timer runs too.
+- Rear window / defrost: at the end of the timer the app keeps reading for up to 3 minutes until it can switch OFF, instead of giving up after three failed reads. It still never presses without a fresh reading that shows ON.
+- **False "manual control".** The app now remembers what it switched ON itself (also across ignition changes and restarts, only as long as that command can last). A heater still ON from the app's own command after a short stop, or one the BDC switched on although it answered with an error, is taken over with timer and OFF. A control unit timer that simply ran out is logged as `HEATER TIMER ENDED`, not as `MANUAL OVERRIDE`. A heater that was ON without an app command, or a different seat level, is still left alone.
+- Rear window / defrost keep their timer across a short stop (`WINDOW RESUMED`). Before, the timer was lost and the app never switched them OFF.
+- A steering-wheel or BDC seat reading that was 30-60 s old was accepted but could not be used and cost start attempts; it is now read again.
+- One unanswered BDC identity request at start keeps the stored control-unit profile and is repeated after about 3 s instead of 20 s.
+- A clock set back by the head unit after a write no longer stalls the app's control loop.
+- **Test next ignition ON** stays switched on until it is used and can be switched off again. Before, the switch jumped back at once although the test was armed.
+
 ## 0.6.7
 
 - **Windscreen now means defrost (air).** The option pressed the climate panel's heated-windscreen key (`0x1A`, HFS). Cars without an electrically heated windscreen, like the G21 in the logs of 22 and 23 December, accepted the press and did nothing (`WINDOW START FAILED Windscreen: still OFF after 2 button presses`). The setting **Windscreen defrost (air)** now presses the defrost key (`0x03`, `ENTFROSTUNG`) and reads its state from `D8DB` byte 7 (`STAT_KLIMA_VORN_PRG_DEFROST_EIN`), identical in IHKA_G05 and IHKA_G11. Same rules as before: press only after a fresh read showing the opposite state, app timer (default 3 min), OFF by a second press.

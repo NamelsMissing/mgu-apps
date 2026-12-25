@@ -55,6 +55,9 @@ const MAX_TRANSIENT = 10;
 // A virtual key press whose release is not confirmed may leave the key "held"
 // in the IHKA. Such a key is released again before any other press.
 const RELEASE_RETRY_MS = 3000;
+// Switching OFF: keep reading this long when the IHKA is unreadable. A press is
+// still only sent after a fresh reading that shows ON.
+const STOP_GIVE_UP_MS = 180000;
 
 /** Positive D8DB payload (after 62 D8 DB) -> { rear, front } with
  * 0 off, 1 on, 2 pulsed, null = invalid / missing. */
@@ -89,8 +92,11 @@ function indexOf(payload) {
  * One controller per ignition. io:
  *   readIdentity() -> { ok, index, raw, error }
  *   readStatus() -> { ok, status: {rear, front}, raw, error }
- *   press(key)   -> { ok, keyStates: [..] | null, raw, error }
+ *   press(key)   -> { ok, keyStates: [..] | null, raw, error, releaseOk }
+ *                   releaseOk undefined: the press never reached the car
  *   record(kind, message)
+ *   owned(name, now) / claim(name, at, until) / disown(name)   optional: remembers
+ *                   a window this app switched ON across ignition changes
  */
 class WindowHeat {
     constructor(io) {
@@ -109,7 +115,19 @@ class WindowHeat {
         this.identity = { state: 'unknown', note: '', nextAt: 0, fails: 0, transient: 0 };
         for (const id of Object.keys(WINDOWS))
             this.channels[id] = { id, state: 'idle', note: 'no command', nextAt: 0,
-                fails: 0, transient: 0, presses: 0, deadline: 0, actual: null };
+                fails: 0, transient: 0, presses: 0, sent: false, stopUntil: 0, deadline: 0, actual: null };
+    }
+    /** New ignition while our own timer still runs: keep that timer, or nobody
+     * would switch the window OFF again. */
+    resume(now) {
+        for (const [id, w] of Object.entries(WINDOWS)) {
+            const o = this.io.owned && this.io.owned(w.name, now);
+            if (!o) continue;
+            Object.assign(this.channels[id], { state: 'running', sent: true, deadline: o.until, nextAt: now,
+                note: 'ON (app timer)' });
+            this.io.record('WINDOW RESUMED', w.name + ' was switched ON by the app before the ignition change; OFF in ' +
+                Math.ceil((o.until - now) / 1000) + ' s');
+        }
     }
     /** Once per drive, before the first press: only verified IHKA variants. */
     async ensureIdentity(now) {
@@ -150,12 +168,18 @@ class WindowHeat {
     get active() {
         return Object.values(this.channels).some(c => !['idle', 'done'].includes(c.state));
     }
+    get stopping() {
+        return Object.values(this.channels).some(c => c.state === 'stopping' || c.state === 'stopVerify');
+    }
     /** Called once a second. ctx: { now, ignition, vehicleOn, startAllowed,
      * mayContinue, tempC, tempAt, cfg }. Returns after at most one diagnostic
      * exchange per channel. */
     async step(ctx) {
         const { now, cfg } = ctx;
-        if (ctx.ignition !== this.ignition) this.reset(ctx.ignition);
+        if (ctx.ignition !== this.ignition) {
+            this.reset(ctx.ignition);
+            this.resume(now);
+        }
         if (!ctx.vehicleOn) return;
         if (!(await this.releaseHeld(ctx))) return;
         const stopAll = !ctx.mayContinue || !cfg.autoEnabled;
@@ -175,6 +199,7 @@ class WindowHeat {
                             continue;
                         }
                         Object.assign(this.channels[id], { state: 'starting', nextAt: now, durationMs: mins * 60000,
+                            presses: 0, fails: 0, transient: 0,
                             note: 'start pending' });
                         this.io.record('PLAN', w.name + ' ON planned for ' + mins + ' min (climate panel button)');
                     }
@@ -209,12 +234,13 @@ class WindowHeat {
         return this.held.size === 0;
     }
     finish(id, note) {
-        Object.assign(this.channels[id], { state: 'done', note });
+        Object.assign(this.channels[id], { state: 'done', note, sent: false });
+        if (this.io.disown) this.io.disown(WINDOWS[id].name);
     }
     async read(id, c, now) {
         const r = await this.io.readStatus();
         const value = r.ok ? r.status[id] : null;
-        if (r.ok) { c.actual = value; c.fails = 0; return { value, raw: r.raw }; }
+        if (r.ok) { c.actual = value; c.fails = 0; c.transient = 0; return { value, raw: r.raw }; }
         if (TRANSIENT_RE.test(r.error || '') && ++c.transient < MAX_TRANSIENT) {
             c.nextAt = now + TRANSIENT_RETRY_MS;
             return { error: r.error, raw: r.raw, transient: true };
@@ -226,8 +252,14 @@ class WindowHeat {
     async press(id, c, off = false) {
         const w = WINDOWS[id];
         const r = await this.io.press(w.key, { off });
-        // Busy channel: nothing was sent, so it is no attempt.
-        if (!r.ok && TRANSIENT_RE.test(r.error || '') && ++c.transient < MAX_TRANSIENT)
+        // Busy channel: nothing was sent, so it is no attempt. releaseOk is set
+        // only when the press may have reached the car.
+        const unsent = !r.ok && r.releaseOk === undefined && TRANSIENT_RE.test(r.error || '');
+        if (!unsent && !off) {
+            c.sent = true;
+            if (this.io.claim) this.io.claim(w.name, Date.now(), Date.now() + c.durationMs);
+        }
+        if (unsent && ++c.transient < MAX_TRANSIENT)
             return { transient: true, error: r.error };
         c.presses++;
         if (r.releaseOk === false) {
@@ -239,20 +271,33 @@ class WindowHeat {
         const keyState = r.keyStates && r.keyStates.length > w.keyByte ? r.keyStates[w.keyByte] : null;
         return { ok: r.ok, notInstalled: keyState === 2, raw: r.raw, error: r.error };
     }
+    running(id, c, now, r) {
+        Object.assign(c, { state: 'running', deadline: now + c.durationMs, nextAt: now + MONITOR_MS,
+            note: 'ON (app timer)' });
+        if (this.io.claim) this.io.claim(WINDOWS[id].name, now, c.deadline);
+        this.io.record('WINDOW ON', WINDOWS[id].name + ' ' + label(r.value) + ' confirmed by IHKA; OFF in ' +
+            Math.round(c.durationMs / 60000) + ' min | ' + r.raw);
+    }
     async stepChannel(id, ctx, stopAll) {
         const w = WINDOWS[id], c = this.channels[id], now = ctx.now;
         if (c.state === 'idle' || c.state === 'done') return;
-        if (stopAll && c.state === 'starting') {
+        const stop = () => {
+            Object.assign(c, { state: 'stopping', nextAt: now, fails: 0, transient: 0,
+                presses: 0, stopUntil: now + STOP_GIVE_UP_MS });
+            // Still ours if the ignition changes before the OFF got through.
+            if (c.sent && this.io.claim) this.io.claim(w.name, now, c.stopUntil);
+        };
+        if (stopAll && c.state === 'starting' && !c.sent) {
             this.finish(id, 'cancelled before ON');
             this.io.record('WINDOW CANCELLED', w.name + ': no ON sent');
             return;
         }
-        if (stopAll && (c.state === 'running' || c.state === 'verifying')) {
-            Object.assign(c, { state: 'stopping', nextAt: now, fails: 0, presses: 0 });
+        if (stopAll && ['starting', 'verifying', 'running'].includes(c.state)) {
+            stop();
             this.io.record('WINDOW STOP', w.name + ': OFF requested (STOP or AutoHeat disabled)');
         }
         if (c.state === 'running' && now >= c.deadline) {
-            Object.assign(c, { state: 'stopping', nextAt: now, fails: 0, presses: 0 });
+            stop();
             this.io.record('WINDOW TIMER', w.name + ': app timer ended, switching OFF');
         }
         if (now < c.nextAt) return;
@@ -273,6 +318,11 @@ class WindowHeat {
             if (r.value === null) {
                 this.finish(id, 'not available');
                 this.io.record('WINDOW SKIP', w.name + ': IHKA reports no valid state | ' + r.raw);
+                return;
+            }
+            if (isOn(r.value) && c.sent) {
+                // Our own press took effect later than the verification read.
+                this.running(id, c, now, r);
                 return;
             }
             if (isOn(r.value)) {
@@ -302,17 +352,15 @@ class WindowHeat {
             const r = await this.read(id, c, now);
             if (r.error) {
                 if (c.fails >= MAX_READ_FAILS) {
-                    this.finish(id, 'state unknown after press');
-                    this.io.record('WINDOW UNCONFIRMED', w.name + ': state unreadable after the press; ' +
-                        'no further press (vehicle switches it off itself)');
+                    Object.assign(c, { state: 'running', deadline: now + c.durationMs, nextAt: now + MONITOR_MS,
+                        fails: 0, transient: 0, note: 'pressed, state unconfirmed' });
+                    this.io.record('WINDOW UNCONFIRMED', w.name + ': state unreadable after the press; no further ' +
+                        'ON press, app timer runs and switches OFF only if it reads ON');
                 }
                 return;
             }
             if (isOn(r.value)) {
-                Object.assign(c, { state: 'running', deadline: now + c.durationMs, nextAt: now + MONITOR_MS,
-                    note: 'ON (app timer)' });
-                this.io.record('WINDOW ON', w.name + ' ' + label(r.value) + ' confirmed by IHKA; OFF in ' +
-                    Math.round(c.durationMs / 60000) + ' min | ' + r.raw);
+                this.running(id, c, now, r);
             } else {
                 Object.assign(c, { state: 'starting', nextAt: now + 3000 });
                 this.io.record('WINDOW RETRY', w.name + ' reads ' + label(r.value) + ' after the press | ' + r.raw);
@@ -322,6 +370,7 @@ class WindowHeat {
         if (c.state === 'running') {
             const r = await this.read(id, c, now);
             if (r.error) { c.nextAt = now + MONITOR_MS; return; }
+            if (isOn(r.value)) c.note = 'ON (app timer)';
             if (!isOn(r.value)) {
                 this.finish(id, 'switched OFF by driver or vehicle');
                 this.io.record('WINDOW MANUAL OFF', w.name + ' reads ' + label(r.value) +
@@ -334,7 +383,8 @@ class WindowHeat {
         if (c.state === 'stopping') {
             const r = await this.read(id, c, now);
             if (r.error) {
-                if (c.fails >= MAX_READ_FAILS) {
+                c.note = 'switching OFF, waiting for IHKA';
+                if (now >= c.stopUntil) {
                     this.finish(id, 'OFF unconfirmed');
                     this.io.record('WINDOW STOP UNCONFIRMED', w.name + ': state unreadable; use the button');
                 }
@@ -351,6 +401,14 @@ class WindowHeat {
                     ' presses; use the button');
                 return;
             }
+            // Only a window taken over from the last ignition is not identified yet.
+            if (!(await this.ensureIdentity(now))) {
+                if (this.identity.state === 'blocked' || now >= c.stopUntil) {
+                    this.finish(id, 'OFF unconfirmed');
+                    this.io.record('WINDOW STOP UNCONFIRMED', w.name + ': IHKA not identified; use the button');
+                }
+                return;
+            }
             const p = await this.press(id, c, true);
             if (p.transient) { c.nextAt = now + TRANSIENT_RETRY_MS; return; }
             this.io.record(p.ok ? 'WINDOW PRESS' : 'WINDOW PRESS FAILED', w.name + ' button press for OFF | ' +
@@ -361,7 +419,7 @@ class WindowHeat {
         if (c.state === 'stopVerify') {
             const r = await this.read(id, c, now);
             if (r.error) {
-                if (c.fails >= MAX_READ_FAILS) {
+                if (now >= c.stopUntil) {
                     this.finish(id, 'OFF unconfirmed');
                     this.io.record('WINDOW STOP UNCONFIRMED', w.name + ': state unreadable after OFF press; no further press');
                 }

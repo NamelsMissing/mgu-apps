@@ -7,7 +7,7 @@ const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const B = require('./logic');
 const { ComfortAuto, START_WINDOW_MS, SEAT_MODULE_MAX_RENEW_AGE_MS } = require('./comfort_auto');
-const { SafeDiag, bytes } = require('./safe_diag');
+const { SafeDiag, bytes, refused } = require('./safe_diag');
 const Log = require('./session_log');
 const Cycle = require('./cycle_policy');
 const E = require('./ecu_profile');
@@ -22,6 +22,11 @@ const SEAT_MODULE_STOP_MAX_AGE_MS = 110000;
 const WHEEL_START_READ_MS = 2000;
 const WHEEL_STATUS_READ_MS = 15000;
 const ALREADY_ON_RECHECK_MS = 4000;
+// OFF that could not be sent (transport busy): ask again, at most this long.
+const STOP_RETRY_MS = 2000, STOP_UNSENT_MAX_MS = 120000;
+// The seat modules switch off about 120 s after an ON (observed at the SMFA).
+const SEAT_MODULE_ENDS_MS = 110000, SEAT_MODULE_UNTIL_MS = 125000;
+const READBACK_FRESH_MS = 10000;
 
 mgu.run({
     startBeforeScreen: true,
@@ -77,6 +82,7 @@ mgu.run({
         let vehicleReportsOn = false;
         const pendingStops = new Set();
         const stopAttempts = new Map();
+        const stopRetry = new Map(); // name -> { nextAt, until } while an OFF could not be sent
         const alreadyOnSeen = new Map();
         const windows = new W.WindowHeat({
             readIdentity: () => ctl.readIhkaIdentity(),
@@ -84,6 +90,9 @@ mgu.run({
             press: (key, opts) => ctl.pressIhkaKey(key, opts),
             release: key => ctl.releaseIhkaKey(key),
             record: (kind, message) => record(kind, message),
+            owned: (name, now) => cycle.owned(name, 1, now),
+            claim: (name, at, until) => { cycle.claim(name, 1, at, until, until); persistCycle(); },
+            disown: name => { if (cycle.disown(name)) persistCycle(); },
         });
         let firstUiAt = 0, uiOpenCount = 0, cancelGeneration = 0;
         let lastVehicleRaw = '', lastVehicleLogAt = 0, latestVehicleRaw = '';
@@ -179,7 +188,7 @@ mgu.run({
         let ecuProfile = E.load(ctx.settings.get(E.PROFILE_KEY));
         let ecuState = ecuProfile ? 'STORED (not yet verified)' : 'NOT DETECTED';
         let ecuBusy = false, ecuDone = false, ecuVerified = false, ecuForce = false;
-        let ecuAttemptAt = 0, ecuAttempts = 0;
+        let ecuAttemptAt = 0, ecuAttempts = 0, ecuQuickAt = 0, ecuQuick = 0;
         let lastRouteNote = '';
         let lastSkipNote = '';
         // Latest read-only snapshot of the seat sources (SMFA/SMBF D714, IHKA D8DB).
@@ -189,19 +198,15 @@ mgu.run({
         if (ecuProfile && ecuProfile.migratedFrom) ecuState = 'MIGRATED (re-detecting)';
         ctx.settings.onChange((key, value) => {
             // The one-shot test must also work when the app is already running
-            // (head unit stays up between ignitions). Consume the switch at
-            // once and arm the cycle for the next fresh OFF -> ON edge.
+            // (head unit stays up between ignitions). The switch stays ON while
+            // armed and is reset when the test is used (finishTest).
             if (key === 'testNextStartup' && value === true) {
-                try {
-                    ctx.settings.set('testNextStartup', false);
-                    const disk = JSON.parse(fs.readFileSync(ctx.settings.file, 'utf8'));
-                    if (disk.testNextStartup !== false) throw new Error('reset not verified on disk');
-                    cycle.armTest();
-                    testArmedAt = Date.now();
-                    record('TEST', 'One-shot test armed: parking time skipped on the next verified ignition ON');
-                } catch (e) {
-                    record('TEST BLOCKED', 'One-shot test not armed: ' + String(e && (e.message || e)));
-                }
+                cycle.armTest();
+                testArmedAt = Date.now();
+                record('TEST', 'One-shot test armed: parking time skipped on the next verified ignition ON');
+            } else if (key === 'testNextStartup' && cycle.testBypass) {
+                cycle.testBypass = false;
+                record('TEST', 'One-shot test switched off before it was used');
             }
             let persisted = false;
             try {
@@ -212,6 +217,20 @@ mgu.run({
                 ' file=' + (persisted ? 'OK' : 'FAILED') +
                 (ctx.settings.saveError ? ' ' + ctx.settings.saveError : ''));
         });
+        // The armed test was just used by this drive-ready decision: reset the
+        // switch. Without a verified reset it could repeat, so nothing starts.
+        function finishTest(wasArmed) {
+            if (!wasArmed || cycle.testBypass || ctx.settings.get('testNextStartup') !== true) return;
+            try {
+                ctx.settings.set('testNextStartup', false);
+                const disk = JSON.parse(fs.readFileSync(ctx.settings.file, 'utf8'));
+                if (disk.testNextStartup !== false) throw new Error('reset not verified on disk');
+            } catch (e) {
+                cycle.eligible = false;
+                cycle.reason = 'ONE-SHOT TEST BLOCKED: switch reset not verified';
+                record('TEST BLOCKED', cycle.reason + ': ' + String(e && (e.message || e)));
+            }
+        }
         const setTab = i => {
             if (Number.isInteger(i) && i >= 0 && i < TABS.length) {
                 tab = i;
@@ -265,7 +284,9 @@ mgu.run({
                 if (Cycle.condition(raw) === 'on' && !vehicleReportsOn) return;
                 if (Cycle.condition(raw) === 'on' && before !== 'on')
                     cycle.offMinutes = offMinutes();
+                const testArmed = cycle.testBypass;
                 const observed = cycle.observe(raw, Date.now());
+                finishTest(testArmed);
                 if (String(raw) !== lastVehicleRaw || observed.changed ||
                     Date.now() - lastVehicleLogAt > 120000) {
                     ctx.log.info('[WHEELHEAT VEHICLE] raw=' + String(raw) +
@@ -286,6 +307,7 @@ mgu.run({
                     const discarded = auto.cancel();
                     pendingStops.clear();
                     stopAttempts.clear();
+                    stopRetry.clear();
                     acknowledged.clear();
                     deviceStatus.clear();
                     wheelCheck = null;
@@ -303,7 +325,7 @@ mgu.run({
                 } else if (observed.transition === 'on') {
                     sawVehicleOn = true;
                     if (!ecuProfile || !ecuProfile.complete) { ecuDone = false; ecuAttemptAt = 0; }
-                    ecuAttempts = 0;
+                    ecuAttempts = ecuQuick = 0;
                     if (cycle.canStart()) auto.rearm();
                     record('VEHICLE ON', observed.reason +
                         '; app started via ' + startReason +
@@ -410,7 +432,17 @@ mgu.run({
                     markChannel(name, 'confirmed');
                     ctx.settings.set('_autoCycleAt', Date.now());
                     record('ACTIVATION CONFIRMED', name + ' via ' + source);
+                } else if (level === 0 && cycle.channels[name] === 'confirmed' && cycle.own[name] &&
+                    Date.now() >= cycle.own[name].ends) {
+                    // Our last command simply ran out (e.g. the renewal could
+                    // not be sent). Nobody switched anything by hand.
+                    cycle.disown(name);
+                    persistCycle();
+                    forgetSeatModuleActivation(name);
+                    if (side === 'wheel') wheelCheck = null;
+                    record('HEATER TIMER ENDED', name + ' is OFF: the control unit timer ran out without a renewal');
                 } else if (level !== null && level !== requested && cycle.channels[name] === 'confirmed') {
+                    cycle.disown(name);
                     markChannel(name, 'manual');
                     forgetSeatModuleActivation(name);
                     record('MANUAL OVERRIDE', name + ' changed at ' + source);
@@ -464,6 +496,25 @@ mgu.run({
             acknowledged.delete(name);
             pendingStops.delete(name);
             stopAttempts.delete(name);
+            stopRetry.delete(name);
+        }
+
+        /** Wait out the 3 s gap between writes. A timer may fire a moment early
+         * against the clock, so check again instead of trusting one wait. */
+        async function writeCooldown(allowed) {
+            for (;;) {
+                const remaining = 3000 - ctl.sinceWrite();
+                if (!(remaining > 0) || (allowed && !allowed())) return;
+                await wait(Math.min(remaining, 3000));
+            }
+        }
+
+        /** The command was never sent: only an older own command still counts. */
+        function restoreOwn(name, before) {
+            if (cycle.own[name] === before) return;
+            if (before) cycle.own[name] = before;
+            else cycle.disown(name);
+            persistCycle();
         }
 
         async function sendSeatModuleIntent(intent) {
@@ -474,6 +525,7 @@ mgu.run({
             const activation = seatModuleActivations.get(name);
             const active = auto.active.get(name);
             intent.retryable = false;
+            intent.unsent = false;
             if (!starting && !activation) return false;
             const level = starting ? intent.data.level : activation.level;
 
@@ -499,24 +551,40 @@ mgu.run({
                 record('STOP UNCONFIRMED', name + ': ' + module.id + ' activation timed out of app tracking');
                 return false;
             }
-            const remaining = 3000 - (Date.now() - ctl.lastWriteAt);
-            if (remaining > 0 && allowed()) await wait(remaining);
-            const result = await ctl.autoWriteSeatModule(side, stopping ? 0 : level, starting ? 0 : level, allowed,
-                () => !starting || markChannel(name, 'sent'));
+            await writeCooldown(allowed);
+            const ownBefore = cycle.own[name];
+            const reserve = () => {
+                if (stopping) return true;
+                const at = Date.now();
+                cycle.claim(name, level, at, at + SEAT_MODULE_ENDS_MS, at + SEAT_MODULE_UNTIL_MS);
+                return starting ? markChannel(name, 'sent') : persistCycle();
+            };
+            let result = await ctl.autoWriteSeatModule(side, stopping ? 0 : level, starting ? 0 : level, allowed, reserve);
+            if (starting && result.state === 'different' && result.level === level && cycle.owned(name, level, Date.now())) {
+                record('OWN HEATING', name + ' still ON at level ' + level + ' from our own command; taking it over');
+                result = await ctl.autoWriteSeatModule(side, level, level, allowed, reserve);
+            }
             const ok = result.state === 'acknowledged';
+            if (!ok && !stopping && result.sentAt == null) restoreOwn(name, ownBefore);
+            if (ok && stopping && cycle.disown(name)) persistCycle();
             const outcome = module.id + ' ' + (ok ? 'ACK' : result.state.toUpperCase());
             lastAction = outcome + ': ' +
                 name + ' ' + intent.type + ' (D714): ' + result.detail;
             record(ok ? 'ECU ACK' : outcome, lastAction);
             if (cycle.mode !== 'on' || cycle.onAt !== ignition) return false;
 
+            // Nothing reached the seat module that could change its state.
+            const notSent = result.sentAt == null;
+            intent.unsent = !ok && notSent && (result.state === 'blocked' || refused(result.detail) ||
+                stopping && result.state === 'unreadable' && result.nrc == null);
             if (starting && result.state === 'different') {
                 markChannel(name, 'manual');
                 deviceStatus.set(name, { level: result.level, source: module.id + ' D714', at: Date.now() });
             }
             if (starting && !ok) {
                 const transientNrc = [0x21, 0x22, 0x25].includes(result.nrc);
-                if (transientNrc && result.state === 'rejected') markChannel(name, null);
+                if (cycle.channels[name] === 'sent' && (notSent || transientNrc && result.state === 'rejected'))
+                    markChannel(name, null);
                 intent.retryable = allowed() && (transientNrc || result.sentAt == null &&
                     result.nrc == null && ['blocked', 'unreadable'].includes(result.state));
             }
@@ -532,6 +600,11 @@ mgu.run({
                 acknowledged.add(name);
                 if (starting) record('COMMAND SENT', name + ': acknowledged, awaiting live heater status');
                 if (stopRequested) pendingStops.add(name);
+            } else if (intent.type === 'EXTEND' && notSent && result.nrc == null &&
+                ['blocked', 'unreadable'].includes(result.state) && allowed()) {
+                // The seat still heats on the previous command: ask again
+                // while that command is young enough to be renewed.
+                intent.retryable = true;
             } else if (!starting && activation) {
                 pendingStops.add(name);
             }
@@ -559,6 +632,7 @@ mgu.run({
             const generation = cancelGeneration;
             const ignition = cycle.onAt;
             intent.retryable = false;
+            intent.unsent = false;
             const startAllowed = () => {
                 if (intent.type !== 'ON') return true;
                 if (intent.wheelRecovery && (!vehicleReportsOn || !ctl.verifiedFor(B.DID_HEAT) ||
@@ -579,6 +653,7 @@ mgu.run({
             }
             if (!vehicleReportsOn || !permitted() || !ctl.online || !ctl.motionKnown) {
                 intent.retryable = permitted() && startAllowed();
+                intent.unsent = true;
                 lastAction = intent.device + ': NOT sent (permission / BDC / speed-signal check).';
                 ctx.log.warn('[AUTO BLOCKED] ' + lastAction);
                 record('BLOCK', lastAction);
@@ -592,18 +667,22 @@ mgu.run({
             const did = (data[0] << 8) | data[1];
             // Require a positive read of the intended heater, not another heater.
             // The command can run while moving, but stale speed data blocks it.
-            const remaining = 3000 - (Date.now() - ctl.lastWriteAt);
-            if (remaining > 0) await wait(remaining);
+            await writeCooldown();
             if (!permitted() || !ctl.motionKnown || !ctl.online || !startAllowed() ||
                 cycle.mode !== 'on' || cycle.onAt !== ignition || (intent.type !== 'OFF' &&
                     (generation !== cancelGeneration || !cycle.mayContinue()))) {
                 intent.retryable = permitted() && cycle.mode === 'on' && cycle.onAt === ignition &&
                     generation === cancelGeneration && cycle.mayContinue() && startAllowed();
+                intent.unsent = true;
                 lastAction = intent.device + ': NOT sent (conditions changed).';
                 record('BLOCK', lastAction);
                 return false;
             }
-            if (!ctl.verifiedFor(did)) await ctl.read(did);
+            // The decision below uses this reading, so it must be recent: a
+            // 30-60 s old one still "verified" the DID but was too old to use
+            // and cost start attempts.
+            const entry = ctl.readbacks[did];
+            if (!ctl.verifiedFor(did) || !entry || Date.now() - entry.at > READBACK_FRESH_MS) await ctl.read(did);
             if (!ctl.verifiedFor(did) || !ctl.motionKnown || !permitted() || !startAllowed() ||
                 cycle.mode !== 'on' || cycle.onAt !== ignition || (intent.type !== 'OFF' &&
                     (generation !== cancelGeneration || !cycle.mayContinue()))) {
@@ -611,6 +690,7 @@ mgu.run({
                     generation === cancelGeneration && cycle.mayContinue() && startAllowed() &&
                     (!ctl.verifiedFor(did) ? ctl.readRetryable :
                         !ctl.motionKnown);
+                intent.unsent = refused(ctl.info) || ctl.verifiedFor(did);
                 lastAction = intent.device + ': NOT sent (DID 0x' + did.toString(16).toUpperCase() + ': ' + ctl.info + ').';
                 record('BLOCK', lastAction);
                 return false;
@@ -623,6 +703,7 @@ mgu.run({
                 if (!ctl.verifiedFor(did)) await ctl.read(did);
                 if (!stillAllowed() || !ctl.verifiedFor(did)) {
                     intent.retryable = stillAllowed() && ctl.readRetryable;
+                    intent.unsent = refused(ctl.info);
                     return { ok: false, nrc: null, blocked: true };
                 }
                 if (intent.type === 'OFF' && cycle.channels[intent.device] === 'confirmed') {
@@ -639,7 +720,11 @@ mgu.run({
                 if (intent.type === 'ON' && !intent.wheelRecovery) {
                     const current = bdcLevel(did);
                     if (current === null) { intent.retryable = true; return { ok: false }; }
-                    if (current > 0) {
+                    if (current > 0 && cycle.owned(intent.device, intent.data.level || 1, Date.now())) {
+                        // Left over from our own command (short stop, or an ON the
+                        // BDC executed although it answered with an error).
+                        record('OWN HEATING', intent.device + ' still ON from our own command; taking it over');
+                    } else if (current > 0) {
                         // A single "already ON" reading right after wake-up is not
                         // proof of a manual change (seen 2026-12-15: driver seat
                         // reported ON 16 s after ignition, never heated, and the
@@ -665,16 +750,27 @@ mgu.run({
                         return { ok: false };
                     }
                 }
-                const accepted = await ctl.autoWrite(data, intent.device + ' ' + intent.type,
-                    () => intent.type !== 'ON' || markChannel(intent.device, 'sent'));
+                const ownBefore = cycle.own[intent.device];
+                const accepted = await ctl.autoWrite(data, intent.device + ' ' + intent.type, () => {
+                    if (intent.type === 'OFF') return true;
+                    const at = Date.now(), ms = intent.data.seconds * 1000;
+                    cycle.claim(intent.device, intent.data.level || 1, at, at + ms - 2000, at + ms + 5000);
+                    return intent.type === 'ON' ? markChannel(intent.device, 'sent') : persistCycle();
+                }, stillAllowed);
+                if (!accepted && !ctl.lastWriteAttempted && intent.type !== 'OFF') restoreOwn(intent.device, ownBefore);
+                if (accepted && intent.type === 'OFF' && cycle.disown(intent.device)) persistCycle();
+                // Turned away by the head unit: the car never saw the command.
+                const turnedAway = !accepted && !ctl.lastWriteAttempted && refused(ctl.info);
                 lastAction = (accepted ? 'BDC ACK' : 'NOT CONFIRMED') + ': ' + intent.device + ' ' +
                     intent.type + ' (2E ' + bytes(data) + ') attempt=' + attempt;
                 ctx.log.info('[AUTO LIVE] ' + lastAction);
                 record(accepted ? 'ECU ACK' : 'ECU REJECT', lastAction + ' [' + ctl.info + ']');
-                const refused = !accepted && intent.type === 'ON' && [0x21, 0x22, 0x25].includes(ctl.lastNrc);
-                if (refused && cycle.onAt === ignition && cycle.mode === 'on') markChannel(intent.device, null);
+                const rejected = !accepted && intent.type === 'ON' && [0x21, 0x22, 0x25].includes(ctl.lastNrc);
+                if ((rejected || turnedAway && intent.type === 'ON' && !intent.wheelRecovery) &&
+                    cycle.onAt === ignition && cycle.mode === 'on') markChannel(intent.device, null);
+                intent.unsent = turnedAway;
                 intent.retryable = !accepted && stillAllowed() &&
-                    (refused || (!ctl.lastWriteAttempted &&
+                    (rejected || turnedAway || (!ctl.lastWriteAttempted &&
                         /busy|cooldown|unavailable|stale|read target bdc/i.test(ctl.info)));
                 if (!accepted && ctl.lastWriteAttempted && ctl.lastNrc === null)
                     record('WRITE UNCONFIRMED', intent.device + ': outcome unknown; no blind ON retry');
@@ -702,6 +798,7 @@ mgu.run({
                 acknowledged.clear();
                 pendingStops.clear();
                 stopAttempts.clear();
+                stopRetry.clear();
             }
             if (ok && intent.type === 'ON' && !intent.wheelRecovery) {
                 record('COMMAND SENT', intent.device + ': acknowledged, awaiting live heater status');
@@ -800,7 +897,8 @@ mgu.run({
             // The 2nd run confirms silent seat modules (needs >= 20 s gap).
             const spacing = ecuAttempts >= ECU_ATTEMPTS_PER_IGNITION ? ECU_SLOW_RETRY_MS :
                 ecuAttempts === 1 ? E.ABSENT_GAP_MS + 500 : ECU_RETRY_MS;
-            if (!ecuForce && Date.now() - ecuAttemptAt < spacing) return;
+            if (!ecuForce && (ecuQuickAt ? Date.now() < ecuQuickAt : Date.now() - ecuAttemptAt < spacing)) return;
+            ecuQuickAt = 0;
             ecuBusy = statusBusy = true;
             ecuAttemptAt = Date.now();
             ecuAttempts++;
@@ -808,7 +906,9 @@ mgu.run({
             try {
                 let previous = null;
                 if (ecuProfile && !forced) {
-                    const id = E.classify(E.ID_DID, await ctl.probe(0x40, E.ID_DID));
+                    let id;
+                    try { id = E.classify(E.ID_DID, await ctl.probe(0x40, E.ID_DID)); }
+                    catch (e) { id = { state: 'error', raw: String(e && e.message || e) }; }
                     const index = id.state === 'ok' && id.payload.length >= 3 ?
                         id.payload.slice(0, 3).map(n => n.toString(16).toUpperCase().padStart(2, '0')).join('') : null;
                     const decision = E.reuseDecision(ecuProfile, index);
@@ -819,7 +919,17 @@ mgu.run({
                         record('ECU PROFILE', decision.reason + ': ' + E.summary(ecuProfile));
                         return;
                     }
-                    if (decision.merge) previous = ecuProfile;
+                    if (index === null && ecuProfile.complete && !ecuProfile.migratedFrom && ecuQuick < 10) {
+                        // One unanswered request is no reason to detect the car
+                        // again: keep the stored profile and ask again soon.
+                        ecuQuick++;
+                        ecuAttempts--;
+                        ecuQuickAt = Date.now() + 2500;
+                        ecuState = 'STORED (BDC not reachable, retrying)';
+                        record('ECU PROFILE', 'BDC identity not readable (' + (id.raw || id.state) + '); stored profile kept, retry');
+                        return;
+                    }
+                    if (decision.merge || index === null) previous = ecuProfile;
                     record('ECU PROFILE', 'detecting: ' + decision.reason);
                 }
                 ecuState = 'DETECTING ...';
@@ -930,8 +1040,9 @@ mgu.run({
 
         // Diagnostics button: re-evaluate now. Bypasses no guard.
         function evaluateNow() {
-            const now = Date.now();
+            const now = Date.now(), testArmed = cycle.testBypass;
             if (cycle.evaluate(now)) {
+                finishTest(testArmed);
                 if (!persistCycle()) {
                     cycle.eligible = false;
                     cycle.reason = 'VEHICLE STATE STORAGE NOT VERIFIED: automatic start blocked';
@@ -953,7 +1064,9 @@ mgu.run({
             try {
                 const now = Date.now(), cfg = config(), reading = tempReading(now);
                 // Resolve an unknown cycle without waiting for a signal change.
+                const testArmed = cycle.testBypass;
                 if (cycle.evaluate(now)) {
+                    finishTest(testArmed);
                     if (!persistCycle()) {
                         cycle.eligible = false;
                         cycle.reason = 'VEHICLE STATE STORAGE NOT VERIFIED: automatic start blocked';
@@ -999,17 +1112,27 @@ mgu.run({
                 // STOP has priority over any new work. OFF writes are limited
                 // to heaters with a positive ACK for our own earlier ON/EXTEND.
                 for (const name of Array.from(pendingStops)) {
-                    if (cycle.mode !== 'on') { pendingStops.delete(name); continue; }
+                    if (cycle.mode !== 'on') { pendingStops.delete(name); stopRetry.delete(name); continue; }
+                    const waiting = stopRetry.get(name);
+                    if (waiting && Date.now() < waiting.nextAt) continue;
                     const off = name === 'Steering wheel' ? { seconds: 0 } :
                         { side: name === 'Driver seat' ? 'driver' : 'passenger', level: 0 };
+                    const intent = { device: name, type: 'OFF', data: off };
+                    const ok = await sendIntent(intent);
+                    // An OFF the head unit turned away is no attempt: ask again.
+                    const until = waiting ? waiting.until : Date.now() + STOP_UNSENT_MAX_MS;
+                    if (!ok && intent.unsent && acknowledged.has(name) && Date.now() < until) {
+                        stopRetry.set(name, { nextAt: Date.now() + STOP_RETRY_MS, until });
+                        continue;
+                    }
                     const attempts = (stopAttempts.get(name) || 0) + 1;
                     stopAttempts.set(name, attempts);
-                    const ok = await sendIntent({ device: name, type: 'OFF', data: off });
                     if (ok || !acknowledged.has(name) || attempts >= 3) {
                         pendingStops.delete(name);
                         stopAttempts.delete(name);
+                        stopRetry.delete(name);
                         if (!ok && acknowledged.has(name)) {
-                            record('STOP UNCONFIRMED', name + ': 3 bounded attempts failed; use BMW physical button');
+                            record('STOP UNCONFIRMED', name + ': OFF not confirmed; use BMW physical button');
                             if (seatModuleActivations.has(name)) forgetSeatModuleActivation(name);
                         }
                     }
@@ -1037,6 +1160,7 @@ mgu.run({
                     : !ctl.motionKnown ? 'NO FRESH SPEED'
                     : Array.from(auto.active.values()).some(s => s.pending) ? 'START RETRY PENDING'
                     : auto.active.size ? 'HEATING COMMANDS UNDER MONITORING'
+                    : pendingStops.size ? 'SWITCHING OFF, WAITING FOR ECU'
                     : auto.fired ? 'START PLAN FINISHED FOR THIS DRIVE'
                     : now >= cfg.startUntil ? 'START WINDOW EXPIRED' :
                         reading.value > cfg.belowTemp ? 'ABOVE LIMIT' : 'COLD DWELL / READY';
@@ -1073,7 +1197,7 @@ mgu.run({
                     if (cycle.onAt !== ignition || cycle.mode !== 'on') break;
                     const at = ok && intent.data.viaSeatModule ?
                         seatModuleActivations.get(intent.device).sentAt : Date.now();
-                    auto.acknowledge(intent, ok, at, intent.retryable === true);
+                    auto.acknowledge(intent, ok, at, intent.retryable === true, intent.unsent === true);
                     if (intent.type === 'ON' && cycle.channels[intent.device] !== 'manual') {
                         const prior = deviceStatus.get(intent.device);
                         deviceStatus.set(intent.device, { ...prior, attempts: intent.attempt, error: ok ? null : lastAction });
@@ -1172,6 +1296,7 @@ mgu.run({
             const status = !c.autoEnabled ? 'AUTOMATION OFF'
                     : Array.from(auto.active.values()).some(s => s.pending) ? 'WAITING FOR ECU / START RETRY'
                     : auto.active.size ? 'AUTOMATIC CYCLE SCHEDULED'
+                    : pendingStops.size || windows.stopping ? 'SWITCHING OFF, WAITING FOR ECU'
                     : cycle.mode !== 'on' ? 'WAITING FOR VERIFIED IGNITION ON'
                     : !cycle.mayContinue() ? 'CANCELLED FOR THIS DRIVE'
                     : auto.fired ? 'CYCLE FINISHED FOR THIS DRIVE'
