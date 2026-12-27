@@ -107,7 +107,7 @@
         "mgu-render": "0.6.25",
         "mgu-inputgate": "1.0.0",
         "mgu-game-net": "0.1.0",
-        "mgu-gamestation-audio": "0.4.1",
+        "mgu-gamestation-audio": "0.5.0",
         "mgu-gamestation-retro": "0.7.1",
         "mgu-gamestation-storage": "0.1.1"
       },
@@ -124,7 +124,7 @@
       "id": "mgu_video_hub",
       "kind": "app",
       "title": "MGU Video Hub",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "path": "apps/mgu_video_hub",
       "icon": "icon.png",
       "mguHmi": [
@@ -137,7 +137,7 @@
         "mgu-video-net": "0.1.0",
         "mgu-video-ffmpeg": "1.0.0",
         "mgu-video-ytdlp": "1.1.1",
-        "mgu-gamestation-audio": "0.4.1"
+        "mgu-gamestation-audio": "0.5.0"
       },
       "build": {
         "python": "tools/build_store_app.py",
@@ -199,7 +199,7 @@
       "id": "mgu-gamestation-audio",
       "kind": "tool",
       "title": "GameStation PCM Output",
-      "version": "0.4.1",
+      "version": "0.5.0",
       "path": "native/gamestation-audio",
       "mguHmi": [
         "ID7"

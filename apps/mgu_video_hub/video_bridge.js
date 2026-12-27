@@ -22,6 +22,11 @@ const QUEUE_FRAMES = 3;
 // MAX_QUEUE_FRAMES: 19 MB at 960 x 540), and at the start and after a stall the picture goes on once PREROLL_S
 // of frames are there again (at most REFILL_MS later), not with the very next frame (which stalled again at once).
 const BUFFER_S = 0.8, MAX_QUEUE_FRAMES = 24, PREROLL_S = 0.3, REFILL_MS = 1500;
+// A picture that is late (0.6.3): the sound goes on for up to COAST_MS, and the frames whose time has passed are
+// left out, so that the picture is back where the sound is. Up to 0.6.2 every empty queue stopped the sound too.
+// Later than that both wait as before, and for COAST_AGAIN_MS after it every time: a decoder that is too slow
+// would only freeze the picture for longer. Without sound nothing is left out: the video just waits.
+const COAST_MS = 1000, COAST_AGAIN_MS = 20000, CATCH_UP_MS = 500;
 // Hang-ups of the app itself (garbage collection, a blocking write): measured every LAG_MS while a video plays
 // and logged with the memory line (lag=<longest>ms/<count over LAG_LOG_MS>).
 const LAG_MS = 50, LAG_LOG_MS = 100;
@@ -40,7 +45,11 @@ const RESOLVE_TIMEOUT_MS = 60000,   // Python start-up and Node 22's challenge s
 // drops the oldest samples of anything far beyond). With "-re" a decoder held during a stall or a pause raced
 // through the time it had "missed" when it went on, the car's output cut that burst, and the sound stayed ahead
 // of the picture by the length of the stall (about 10 s after a stalled YouTube stream).
+// 0.6.3: PCM Output 0.5.0 is asked to keep CAR_TARGET_MS queued (it says so in its status lines, and the lead
+// follows): with 96 ms the sound broke off whenever the app itself was held up for about 0.1 s. An older one
+// keeps its 96 ms and AUDIO_LEAD_S.
 const AUDIO_PUMP_MS = 20, AUDIO_LEAD_S = 0.1, APLAY_LEAD_S = 0.25, AUDIO_AHEAD_S = 2, AUDIO_SKIP_S = 0.3;
+const CAR_TARGET_MS = 300, CAR_RATE = 48000;
 // Network inputs: ffmpeg reconnects by itself after a dropped connection or a server error (YouTube's video
 // servers answer a reopened stream with 5xx now and then: the decoder stopped after a seek).
 const HTTP_RETRY = ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1',
@@ -220,6 +229,8 @@ class VideoBridge {
         this.stalls = []; this.slowInput = null;
         this.refillAt = 0; this.refillTimer = null;            // waiting for PREROLL_S of frames (_filling)
         this.hitches = 0; this.lag = {max:0, over:0};          // since the last memory line
+        this.coastTimer = null; this.skipped = 0; this.toSkip = 0; this.stalledAt = 0;   // a late picture (_late)
+        this.lates = 0; this.leftOut = 0; this.soundGaps = 0;        // since the last memory line
         this.width = 640; this.height = 360; this.frameSize = 0;
         this.queue = []; this.timer = null; this.due = 0; this.startedAt = 0;
         this.decoderDone = false; this.exitCode = null; this.stderrText = '';
@@ -266,7 +277,7 @@ class VideoBridge {
         fs.writeSync(this.fd, b.slice(4), 0, 4, 16);
         this.frames++;
         this.frameAt = Date.now();
-        this.position = this.startedAt + this.frames / this.fps;
+        this.position = this.startedAt + (this.frames + this.skipped) / this.fps;
         if (this.onFrame) { try { this.onFrame(frame, this.width, this.height, this.fps); } catch (_) {} }
         if (this.frames === 1) this.event('INFO', 'decoder.first_frame', this.width + 'x' + this.height);
     }
@@ -296,10 +307,12 @@ class VideoBridge {
      */
     _filling() {
         if (!this.refillAt) return false;
-        const need = Math.min(this.queueMax(), Math.max(1, Math.ceil(this.fps * PREROLL_S)));
         const waited = Date.now() - this.refillAt;
+        if (waited > CATCH_UP_MS) this.toSkip = 0;               // a slow decoder: the sound waits for the picture
+        while (this.toSkip > 0 && this.queue.length) { this._leaveOut(); this.toSkip--; }
+        const need = Math.min(this.queueMax(), Math.max(1, Math.ceil(this.fps * PREROLL_S)));
         if (this.queue.length >= need || this.decoderDone || waited >= REFILL_MS) {
-            this.refillAt = 0;
+            this.refillAt = 0; this.toSkip = 0;
             if (this.refillTimer) { clearTimeout(this.refillTimer); this.refillTimer = null; }
             return false;
         }
@@ -314,9 +327,13 @@ class VideoBridge {
         if (this.timer !== null || !this.playing || this.paused) return;
         if (!this.fps) return this._awaitRate();
         if (this._filling()) return;
-        const now = Date.now();
+        if (this.coastTimer && !this.queue.length) return;      // late, and only part of a frame is there
+        this._endCoast();
+        const now = Date.now(), sounding = this._sounding();
         // After a pause, a stall or the very first frame the clock starts again from now.
-        if (!this.due || now - this.due > 4 * this.frameMs) this.due = now;
+        if (!this.due || (now - this.due > 4 * this.frameMs && !sounding)) this.due = now;
+        // Late with sound: the frames whose time has passed make way, the newest one there is shown.
+        while (sounding && this.queue.length > 1 && now - this.due > this.frameMs) { this._leaveOut(); this.due += this.frameMs; }
         this.timer = setTimeout(() => this._tick(), Math.max(0, this.due - now));
     }
     _tick() {
@@ -333,14 +350,46 @@ class VideoBridge {
         }
         if (!this.queue.length && this.decoderDone) return this._finish();
         // A frame was shown: the next one is due a frame time later, queued already or not.
-        if (frame) return this._schedule();
-        // Nothing decoded in time (slow USB stick, network): the next frame restarts the clock.
+        // With sound a decoder that stays behind ends in _late too.
+        if (frame && (this.queue.length || Date.now() - this.due < COAST_MS || !this._sounding())) return this._schedule();
+        this._late();
+    }
+    /** Nothing decoded in time (slow USB stick, network, a busy MGU). */
+    _late() {
+        const late = this.due ? Date.now() - this.due : 0, again = Date.now() - this.stalledAt < COAST_AGAIN_MS;
+        // The sound goes on meanwhile (_audioTarget); a frame that comes ends this (_schedule).
+        if (this.frames && this.due && late < COAST_MS && !again && this._sounding()) {
+            if (this.coastTimer) return;
+            this.lates++;
+            this.coastTimer = setTimeout(() => {
+                this.coastTimer = null;
+                if (this.timer === null) this._tick();
+            }, COAST_MS - late + 5);
+            return;
+        }
+        // Too late, or no sound: the picture and the sound wait, and the next frame restarts the clock. The
+        // sound is ahead by what it went on: that many frames are left out once they are there (_filling).
+        const p = this.pcm;
+        const ahead = p && !p.done && !again ? Math.max(0, Math.min(Math.floor((p.clock - this.position) * this.fps), Math.ceil(2 * this.fps))) : 0;
         this.due = 0;
         if (this.frames && this.status !== 'Buffering...') {
             this.status = 'Buffering...'; this._holdAudio(true);
-            this.hitches++; this.refillAt = Date.now();
+            this.hitches++; this.refillAt = this.stalledAt = Date.now(); this.toSkip = ahead;
             if (this._tooSlow()) return;
         } else if (this.frames) this._holdAudio(true);
+    }
+    _endCoast() { if (this.coastTimer) { clearTimeout(this.coastTimer); this.coastTimer = null; } }
+    /** Sound is being handed on that a late picture need not stop (not its silence before the first frame). */
+    _sounding() {
+        const p = this.pcm;
+        return !!(p && this.audioOut && !this.audioHeld && this.frames && p.clock > this.position && !(p.done && p.bytes < 4));
+    }
+    /** The oldest waiting frame is not shown (its time has passed); the position counts it. */
+    _leaveOut() {
+        const frame = this.queue.shift();
+        if (frame.length === this.frameSize && this.pool.length < this.queueMax() + POOL_SPARE) this.pool.push(frame);
+        this.skipped++; this.leftOut++;
+        if (this.queue.length < this.queueMax() && this.child && this.child.stdout && this.child.stdout.isPaused()) this.child.stdout.resume();
     }
     /** ffmpeg's rate is not known yet: frames wait for it (it comes with the first one), at most RATE_WAIT_MS. */
     _awaitRate() {
@@ -397,7 +446,8 @@ class VideoBridge {
         if (this.rateTimer) { clearTimeout(this.rateTimer); this.rateTimer = null; }
         if (this.refillTimer) { clearTimeout(this.refillTimer); this.refillTimer = null; }
         if (this.lagTimer) { clearInterval(this.lagTimer); this.lagTimer = null; }
-        this.refillAt = 0;
+        this._endCoast();
+        this.refillAt = 0; this.toSkip = 0;
         this.carRetries = 0;
         this.audioOnly = false;
         if (this.child) { try { this.child.kill('SIGKILL'); } catch (_) {} this.child = null; }
@@ -442,7 +492,7 @@ class VideoBridge {
         this.stop();
         this.source = source;
         this.request = {width, audio};
-        if (!retry) { this.streamRetry = null; this.slowInput = null; }
+        if (!retry) { this.streamRetry = null; this.slowInput = null; this.stalledAt = 0; }
         this.stalls = [];
         const gen = this.generation;
         this.position = Math.max(0, Number(seconds) || 0);
@@ -519,6 +569,7 @@ class VideoBridge {
         this.frames = 0; this.startedAt = seconds; this.filling = null; this.fillAt = 0;
         this.queue = []; this.due = 0; this.decoderDone = false; this.exitCode = null; this.stderrText = '';
         this.refillAt = Date.now();          // the first frame waits for PREROLL_S of frames
+        this.skipped = 0; this.toSkip = 0;
         // Settings > Frame rate 15, or a video found too slow for the MGU: 0.4's fixed 15 fps (known at once).
         // Otherwise the video's own rate up to 30, as ffmpeg names it in its output line (loglevel info).
         const economy = this.frameRate === '15' || this.slowInput === input;
@@ -578,7 +629,10 @@ class VideoBridge {
             // Paused meanwhile: the sound starts with Resume, not into the pause.
             if (this.paused) { this.carResume = { input, gen }; return; }
             const spawnCar = this.opts.spawnCar || require('./car_socket').spawnService;
-            this._startAudio(input, this.position, {rate:48000, output:() => { const c = spawnCar('play', device); c.service = true; return c; }});
+            this._startAudio(input, this.position, {rate:CAR_RATE, output:() => {
+                const c = spawnCar('play', device, undefined, {targetMs:CAR_TARGET_MS});
+                c.service = true; return c;
+            }});
             if (this.audioOut) { this.carRetries = 0; this.warning = ''; }
             this.event('INFO', 'audio.car_connected', 'device=' + device);
         }).catch(e => {
@@ -626,7 +680,7 @@ class VideoBridge {
             if (this.audioOut.service) {
                 const out = this.audioOut;
                 let why = '';
-                out.stdout.resume();
+                this._watchOutput(out);
                 out.stderr.on('data', d => { why = String(d).trim().slice(-200); });
                 const gen = this.generation;
                 out.on('close', code => {
@@ -680,7 +734,7 @@ class VideoBridge {
      * Sound only: the position follows the sound (startAudioOnly), so nothing is skipped.
      */
     _pace(dec, filter, seconds, rate, lead) {
-        const p = this.pcm = {chunks: [], bytes: 0, clock: seconds, rate, lead, done: false, starved: true, skipped: 0, timer: null};
+        const p = this.pcm = {chunks: [], bytes: 0, clock: seconds, rate, lead, done: false, starved: true, fresh: true, skipped: 0, timer: null};
         dec.stdout.on('data', b => {
             if (this.pcm !== p) return;
             p.chunks.push(b); p.bytes += b.length;
@@ -688,11 +742,33 @@ class VideoBridge {
         });
         p.timer = setInterval(() => this._pump(p, dec, filter), AUDIO_PUMP_MS);
     }
+    /**
+     * PCM Output's status lines: how much sound it keeps queued (the lead follows it, so that the sound heard is
+     * the picture's) and how often it ran dry (soundGaps, for the memory line; the end of a pause or a stall counts
+     * as one too).
+     */
+    _watchOutput(out) {
+        let rest = '', dry = 0;
+        out.stdout.on('data', d => {
+            const lines = (rest + String(d)).split('\n');
+            rest = lines.pop().slice(-4096);
+            lines.forEach(line => {
+                let v = null;
+                try { v = JSON.parse(line); } catch (_) { return; }
+                if (!v || this.audioOut !== out) return;
+                if (this.pcm && v.targetFrames > 0 && v.targetFrames <= CAR_RATE)
+                    this.pcm.lead = Math.max(AUDIO_LEAD_S, v.targetFrames / CAR_RATE + 0.004);
+                if (v.starved > dry) { this.soundGaps += v.starved - dry; dry = v.starved; }
+            });
+        });
+    }
     /** Up to where the sound should have been handed on now (seconds), or null: hand on nothing. */
     _audioTarget(lead) {
         if (!this.playing || this.paused || this.audioHeld) return null;
         if (this.audioOnly) return this.position + Math.min(Date.now() - (this.clockAt || Date.now()), 300) / 1000 + lead;
         if (!this.frames) return null;
+        // the frame shown was due a frame time before the next one: the clock goes on when that one is late (_late)
+        if (this.due) return this.position + Math.max(0, Math.min(Date.now() - this.due + this.frameMs, COAST_MS + this.frameMs)) / 1000 + lead;
         return this.position + Math.min(Date.now() - (this.frameAt || Date.now()), (this.frameMs || 40) * 1.5) / 1000 + lead;
     }
     /** Take n bytes (whole stereo frames) off the front of the PCM queue. */
@@ -714,7 +790,8 @@ class VideoBridge {
         const target = this._audioTarget(p.lead);
         if (target !== null) {
             const behind = target - p.lead - p.clock;
-            if (!this.audioOnly && behind > AUDIO_SKIP_S) {
+            // (before the first sound: exactly; a burst here was cut by the output a moment later)
+            if (!this.audioOnly && behind > (p.fresh ? 0 : AUDIO_SKIP_S)) {
                 const before = p.clock;
                 this._takePcm(p, Math.min(p.bytes - p.bytes % 4, Math.floor(behind * p.rate) * 4));
                 p.skipped += p.clock - before;
@@ -725,6 +802,7 @@ class VideoBridge {
                 const avail = p.bytes - p.bytes % 4;
                 const parts = this._takePcm(p, Math.min(want, avail));
                 p.starved = !p.done && avail < want;
+                if (parts.length) p.fresh = false;
                 if (parts.length) filter.write(parts.length === 1 ? parts[0] : Buffer.concat(parts));
             }
         }
@@ -757,9 +835,11 @@ class VideoBridge {
                 this.event('INFO', 'memory', 'rss=' + Math.round(after.rss / 1048576) + 'MB external=' +
                     Math.round(after.external / 1048576) + 'MB heap=' + Math.round(after.heapUsed / 1048576) + 'MB' +
                     (this.playing && !this.audioOnly ? ' fps=' + Math.round((this.fps || 0) * 100) / 100 + ' ' + this.width + 'x' + this.height +
-                        ' queue=' + this.queue.length + '/' + this.queueMax() + ' stalls=' + this.hitches : '') +
+                        ' queue=' + this.queue.length + '/' + this.queueMax() + ' stalls=' + this.hitches +
+                        ' late=' + this.lates + ' skipped=' + this.leftOut : '') +
+                    (this.pcm ? ' soundgaps=' + this.soundGaps + ' lead=' + Math.round(this.pcm.lead * 1000) + 'ms' : '') +
                     ' lag=' + Math.max(0, Math.round(this.lag.max)) + 'ms/' + this.lag.over);
-                this.hitches = 0; this.lag = {max:0, over:0};
+                this.hitches = this.lates = this.leftOut = this.soundGaps = 0; this.lag = {max:0, over:0};
             }
         }, 1000);
     }
@@ -824,6 +904,7 @@ class VideoBridge {
         this.audioHeld = false;
         if (this.paused) {
             if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
+            this._endCoast();
             this.status = 'Paused';
         } else {
             this.status = this.audioOnly ? 'Sound only' : 'Playing'; this.due = 0;
@@ -873,4 +954,4 @@ class VideoBridge {
 }
 module.exports = { VideoBridge, youtubeError, executable, frameHeader, rendererRegister, videoOp, resolveYoutube,
     parseResolver, parseClock, probeDuration, sweepStale, collector, errorText, HTTP_RETRY, FPS, ECONOMY_FPS, MAX_FPS,
-    HEADER, SLOTS, ID, MAGIC, QUEUE_FRAMES, MAX_QUEUE_FRAMES, BUFFER_S, PREROLL_S };
+    HEADER, SLOTS, ID, MAGIC, QUEUE_FRAMES, MAX_QUEUE_FRAMES, BUFFER_S, PREROLL_S, COAST_MS, CAR_TARGET_MS };

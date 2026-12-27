@@ -9,6 +9,9 @@
  * keeps the queue near its target although the app's clock and the car's audio clock differ; a burst beyond
  * the ceiling drops the oldest samples. Every jump is smoothed over 4 ms. The process ends on EOF, SIGTERM
  * or 30 s without input (GameStation closes it itself after a pause).
+ *
+ * 0.5.0: --target-ms N (96..400) keeps that much queued instead of 96 ms, for a player that would rather ride out
+ * a hold-up of its app than answer at once (Video Hub asks for 300). Without it nothing changes.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <ctype.h>
@@ -27,7 +30,7 @@ enum {
     RATE = 48000, CHANNELS = 2, FRAME_BYTES = 4,
     BUFFER_US = 64000, MAX_DEVICE_FRAMES = RATE * 120 / 1000,
     QUEUE_FRAMES = RATE / 2,                /* input queue: 500 ms */
-    TARGET_FRAMES = RATE * 96 / 1000,       /* queue + device while playing */
+    TARGET_MS = 96, MAX_TARGET_MS = 400,    /* queue + device while playing (--target-ms) */
     CEILING_FRAMES = RATE * 80 / 1000,      /* this much above the target: drop the oldest input */
     DECLICK_FRAMES = RATE * 4 / 1000,
     CHUNK_FRAMES = 1024, READ_FRAMES = 4096,
@@ -301,13 +304,13 @@ static long idle_limit(void) {
     return ms >= 100 && ms <= 600000 ? ms : IDLE_MS;
 }
 
-static int play(const struct alsa *alsa, void *pcm, struct counters *stats) {
+static int play(const struct alsa *alsa, void *pcm, struct counters *stats, unsigned long wanted) {
     static struct player player;
     static unsigned char input[READ_FRAMES * FRAME_BYTES + FRAME_BYTES];
     struct player *p = &player;
     size_t tail = 0;
     const unsigned long buffer = stats->buffer_frames, period = stats->period_frames;
-    const unsigned long target = TARGET_FRAMES > buffer + period ? TARGET_FRAMES : buffer + period;
+    const unsigned long target = wanted > buffer + period ? wanted : buffer + period;
     const unsigned long ceiling = target + CEILING_FRAMES;
     /* Below this much in the device a gap is bridged with silence (one period and 4 ms). */
     unsigned long low = period + RATE * 4 / 1000;
@@ -448,12 +451,29 @@ static int play(const struct alsa *alsa, void *pcm, struct counters *stats) {
     return 0;
 }
 
+/* --target-ms: whole milliseconds within TARGET_MS..MAX_TARGET_MS, else 0. */
+static unsigned long target_frames(const char *text) {
+    char *end = NULL;
+    long ms = isdigit((unsigned char)text[0]) ? strtol(text, &end, 10) : 0;
+    return end && !*end && ms >= TARGET_MS && ms <= MAX_TARGET_MS ? (unsigned long)ms * (RATE / 1000) : 0;
+}
+
 int main(int argc, char **argv) {
     struct alsa alsa = {0};
     struct counters stats = {0};
     struct sigaction action = {.sa_handler = stop};
     void *pcm = NULL;
     int status = 1;
+    unsigned long wanted = TARGET_MS * (RATE / 1000);
+    if (argc == 4 && !strcmp(argv[1], "--target-ms")) {
+        wanted = target_frames(argv[2]);
+        if (!wanted) {
+            fprintf(stderr, "--target-ms takes %d to %d\n", TARGET_MS, MAX_TARGET_MS);
+            return 2;
+        }
+        argv += 2;
+        argc -= 2;
+    }
     int probe = argc == 3 && !strcmp(argv[1], "--probe");
     const char *device = probe ? argv[2] : argc == 2 ? argv[1] : "";
     if (!usable_device(device)) {
@@ -480,7 +500,7 @@ int main(int argc, char **argv) {
         goto done;
     }
     if (probe) { report(&stats); status = 0; }
-    else status = play(&alsa, pcm, &stats);
+    else status = play(&alsa, pcm, &stats, wanted);
 done:
     if (pcm) {
         alsa.drop(pcm);

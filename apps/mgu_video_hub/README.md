@@ -1,7 +1,17 @@
-# MGU Video Hub 0.6.2 (experimental)
+# MGU Video Hub 0.6.3 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.6.3
+
+Reported in issue #29: with 0.6.2 the short hangs of picture and sound are much rarer, but not gone.
+
+- **A late picture no longer stops the sound.** Up to 0.6.2 the sound was held whenever no decoded frame was waiting. Now it goes on for up to 1 s; the frames whose time has passed are left out, so the picture is back where the sound is. If the picture is later than that, both wait as before, and the picture goes on where the sound stopped; for the next 20 s every stall then holds both at once, as in 0.6.2 (a decoder that is too slow altogether). Without sound nothing is left out.
+- **More sound in reserve.** Only about 0.1 s of sound waited in the car's output, so any hold-up of the app itself of that length was heard, while the picture hung too. Video Hub now asks **PCM Output 0.5.0** (`mgu-gamestation-audio`, installed with it) to keep 0.3 s. *Pause* therefore lets the sound end about 0.3 s after the picture; stop, seek and previous / next are silent at once, as before.
+- The sound starts exactly at the picture (a start up to 0.3 s behind was corrected by the output with a small cut).
+- The memory line in the log also shows late pictures (`late=`), frames left out (`skipped=`), gaps in the car's sound output (`soundgaps=`, a pause counts as one) and the reserve (`lead=`).
+- Checked on a host only, with the real audio service and helper on a simulated sound card and hold-ups put in on purpose (decoder held for 0.3 to 1.3 s, app blocked for 0.12 to 0.3 s, 20 s each): 1 sound gap instead of 24. A hold-up of the app itself is still seen as a short hang of the picture. **Not yet run on a car.**
 
 ## What changed in 0.6.2
 

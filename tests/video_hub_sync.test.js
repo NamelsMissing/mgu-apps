@@ -9,7 +9,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { PassThrough, Writable } = require('stream');
 const cp = require('child_process');
-const { VideoBridge, collector, HTTP_RETRY } = require('../apps/mgu_video_hub/video_bridge');
+const { VideoBridge, collector, HTTP_RETRY, COAST_MS, CAR_TARGET_MS } = require('../apps/mgu_video_hub/video_bridge');
 
 const BPS = 48000 * 4;              // bytes per second of 48 kHz stereo S16_LE
 const log = { warn() {}, info() {} };
@@ -127,6 +127,99 @@ function soundOnly() {
     assert.ok(Math.abs(q.clock - 1) < 1e-9 && q.bytes === 0);
 }
 
+/** 0.6.3: a late picture does not stop the sound; the frames whose time has passed are left out. */
+async function latePicture() {
+    const make = () => {
+        const signals = [];
+        const b = new VideoBridge(log, { ffmpeg: '/test/ffmpeg', aplay: null, resolver: null, shmDir: os.tmpdir(), onEvent() {} });
+        b.fd = fs.openSync(b.path, 'w+');
+        b.playing = true; b.fps = 25; b.frameMs = 40; b.frameSize = 10; b.startedAt = 10; b.frames = 50; b.position = 12;
+        b.frameAt = Date.now(); b.due = Date.now(); b.status = 'Playing';
+        b.source = { type: 'local', path: '/v.mp4' };
+        b.audioDec = { kill: sig => signals.push(sig) }; b.audioOut = { service: true, kill() {} };
+        b.pcm = { chunks: [], bytes: 4000, clock: 12.3, rate: 48000, lead: 0.3, done: false, starved: false, skipped: 0, timer: null };
+        return { b, signals };
+    };
+    let { b, signals } = make();
+    b._tick();                                              // nothing decoded in time
+    assert.strictEqual(b.status, 'Playing', 'the video is not stopped');
+    const t0 = b._audioTarget(0.3);
+    await sleep(300);
+    const went = b._audioTarget(0.3) - t0;
+    assert.ok(went > 0.25 && went < 0.45, 'the sound goes on meanwhile: ' + went.toFixed(3));
+    assert.deepStrictEqual(signals, [], 'its decoder is not held');
+    b._onData(Buffer.alloc(4));                             // part of a frame changes nothing
+    assert.ok(b.coastTimer && b.timer === null && b.lates === 1);
+    b._onData(Buffer.alloc(156));                           // 16 frames at once
+    await sleep(15);
+    assert.ok(b.skipped >= 6 && b.skipped <= 11, 'about 0.3 s of frames left out: ' + b.skipped);
+    assert.ok(Math.abs(b.position - (12 + (b.frames - 50 + b.skipped) / 25)) < 1e-9, 'the position counts them');
+    const clock = b._audioTarget(0) - b.position;
+    assert.ok(clock >= 0 && clock < 0.09, 'the picture is back where the sound is: ' + clock.toFixed(3));
+    assert.strictEqual(b.hitches, 0);
+    b.pcm = null; b.dispose();
+
+    // longer than COAST_MS: both wait, and the picture goes on where the sound stopped
+    ({ b, signals } = make());
+    b.due = Date.now() - COAST_MS - 50; b.pcm.clock = 13.34;
+    b._tick();
+    assert.strictEqual(b.status, 'Buffering...');
+    assert.deepStrictEqual(signals, ['SIGSTOP']);
+    assert.strictEqual(b.toSkip, 33, '1.34 s at 25 fps');
+    b._onData(Buffer.alloc(10 * 40));                       // 33 left out, 7 wait: not yet 0.3 s
+    assert.strictEqual(b.queue.length, 7); assert.strictEqual(b.timer, null);
+    b._onData(Buffer.alloc(10));
+    assert.ok(b.timer !== null, '0.3 s there: the picture goes on');
+    b._tick();
+    assert.ok(Math.abs(b.position - (12 + 34 / 25)) < 1e-9, 'where the sound stopped: ' + b.position);
+    // and for a while after it every empty queue holds the sound at once: a slow decoder is not made up for
+    signals.length = 0; b.queue = [];
+    if (b.timer) { clearTimeout(b.timer); b.timer = null; }
+    b._tick();
+    assert.strictEqual(b.status, 'Buffering...'); assert.strictEqual(b.toSkip, 0);
+    assert.deepStrictEqual(signals, ['SIGSTOP']);
+    b.pcm = null; b.dispose();
+
+    // a decoder that stays behind ends there too, although its frames still come one by one
+    ({ b, signals } = make());
+    b.due = Date.now() - COAST_MS - 100; b.queue = [Buffer.alloc(10)];
+    b._tick();
+    assert.strictEqual(b.status, 'Buffering...', 'not late for ever');
+    b.pcm = null; b.dispose();
+
+    // without sound nothing goes on and nothing is left out
+    ({ b } = make());
+    b.pcm = null; b.audioOut = b.audioDec = null;
+    b._tick();
+    assert.strictEqual(b.status, 'Buffering...'); assert.strictEqual(b.toSkip, 0);
+    b.dispose();
+}
+
+/** 0.6.3: the car's PCM Output is asked for more sound in reserve, and the lead follows what it says. */
+async function reserve() {
+    let request = null, out = null;
+    const b = new VideoBridge(log, { ffmpeg: '/test/ffmpeg', aplay: null, resolver: null, onEvent() {}, dspClient: { PcmFilter: PassThrough },
+        carSink: () => Promise.resolve('plug:smartx:CarLifeMedia_CF_48_STEREO'),
+        spawnCar: (cmd, device, socket, extra) => {
+            request = extra; out = new EventEmitter();
+            out.stdin = new PassThrough(); out.stdout = new PassThrough(); out.stderr = new PassThrough(); out.kill = () => {};
+            return out;
+        } });
+    b.playing = true; b.frames = 1; b.position = 5; b.frameAt = Date.now(); b.generation = 1;
+    b._startCarAudio('/test/v.mp4', 1);
+    await sleep(20);
+    assert.deepStrictEqual(request, { targetMs: CAR_TARGET_MS });
+    assert.strictEqual(b.pcm.lead, 0.1, 'until it answers: as before');
+    out.stdout.write('{"targetFrames":4608,"starved":0}\n');
+    await sleep(5);
+    assert.ok(Math.abs(b.pcm.lead - 0.1) < 1e-9, 'PCM Output 0.4: its 96 ms');
+    out.stdout.write('{"targetFrames":144'); out.stdout.write('00,"starved":2}\n');
+    await sleep(5);
+    assert.ok(Math.abs(b.pcm.lead - 0.304) < 1e-9, 'PCM Output 0.5: 300 ms (a line in two parts): ' + b.pcm.lead);
+    assert.strictEqual(b.soundGaps, 2, 'counted for the log');
+    b.stop();
+}
+
 function decoderArgs() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vhub-sync-'));
     const b = new VideoBridge(log, { ffmpeg: '/test/ffmpeg', aplay: '/test/aplay', resolver: null, shmDir: dir,
@@ -224,11 +317,13 @@ async function main() {
     try {
         await pacer();
         soundOnly();
+        await latePicture();
+        await reserve();
         decoderArgs();
         await streamRetry();
         memory();
     } finally { cp.spawn = original; }
     console.log('Video Hub sync tests passed: sound paced by the picture, no burst after stall or pause, late sound skipped, ' +
-        'reconnect options, YouTube re-resolve on a broken stream, 384 MB limit');
+        'a late picture keeps the sound, reserve in the car\'s output, reconnect options, YouTube re-resolve on a broken stream, 384 MB limit');
 }
 main().catch(e => { console.error(e); process.exit(1); });

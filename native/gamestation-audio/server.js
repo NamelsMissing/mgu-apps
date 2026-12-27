@@ -5,6 +5,8 @@
 // Protocol on the Unix socket, per connection: one JSON line {"cmd":"play"|"probe","device":"..."}, then
 // (play) raw 48 kHz stereo S16_LE. Back: the helper's JSON status lines, {"stderr":"..."} and finally
 // {"exit":code}. Closing the socket stops the helper, which drops its queue. A newer play replaces an older one.
+// 0.5.0: play may carry "targetMs" (96..400): how much sound the helper keeps queued (96 without it). The helper's
+// status lines name what it uses (targetFrames).
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +17,7 @@ const HELPER = process.env.MGU_GAMESTATION_AUDIO_HELPER || path.join(__dirname, 
 // Only the endpoints GameStation routes with AudioManager itself; the helper checks again.
 const DEVICES = ['plug:smartx:CarLifeMedia_CF_48_STEREO', 'smartx:CarLifeMedia_CF_48_STEREO',
     'smartx:GameStationMedia_CF_48_STEREO', 'plug:smartx:GameStationMedia_CF_48_STEREO'];
+const TARGET_MS = [96, 400];            // as pcm_output.c
 
 function serve(options) {
     const o = options || {};
@@ -46,7 +49,9 @@ function serve(options) {
                 if (current && current !== client) current.destroy();
                 current = client;
             }
-            child = spawn(helper, request.cmd === 'probe' ? ['--probe', request.device] : [request.device], {stdio: ['pipe', 'pipe', 'pipe']});
+            const target = Number.isInteger(request.targetMs) && request.targetMs >= TARGET_MS[0] && request.targetMs <= TARGET_MS[1] ?
+                ['--target-ms', String(request.targetMs)] : [];
+            child = spawn(helper, request.cmd === 'probe' ? ['--probe', request.device] : target.concat(request.device), {stdio: ['pipe', 'pipe', 'pipe']});
             child.stdin.on('error', () => {});
             child.on('error', e => { send({stderr: e.message}); });
             child.stdout.on('data', d => { if (!client.destroyed) client.write(d); });
