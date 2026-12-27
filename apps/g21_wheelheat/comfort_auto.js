@@ -11,18 +11,23 @@ const SENSOR_AGE_MS = 120000;
 // UDS 2E D074 / E432 / E430 carries one duration byte (0..255s).
 // Extend only by an additional authorized BDC request while parked.
 const SEGMENT_SECONDS = 240;
-const RENEW_EARLY_MS = 12000;
+// Leaves a minute to repeat a renewal that got lost before the BDC timer ends.
+const RENEW_EARLY_MS = 60000;
+const LAST_RENEW_MS = 12000; // no renewal this shortly before the end
 const RENEW_RETRY_MS = 12000;
 const SEAT_MODULE_RENEW_MS = 60000;
 // Renew only while the previous command should still be active. The SMFA
 // observed timeout is about 120 s. D714 has no duration field.
 const SEAT_MODULE_MAX_RENEW_AGE_MS = 90000;
 const START_WINDOW_MS = 120000;
+// A heater planned inside the start window may keep trying this long after
+// ignition ON when the diagnostic channel loses its requests.
+const START_RETRY_MS = 240000;
 const START_RETRY_DELAYS = [2000, 5000, 10000, 20000, 30000];
 const START_MAX_ATTEMPTS = START_RETRY_DELAYS.length + 1;
 // Nothing was sent (head-unit transport busy, a guard not ready for a moment):
 // ask again soon without using up an attempt. The start window still limits it.
-const UNSENT_RETRY_MS = 3000;
+const UNSENT_RETRY_MS = 1000;
 
 class ComfortAuto {
     constructor() {
@@ -61,7 +66,7 @@ class ComfortAuto {
             if (!enabled || now >= s.deadline) {
                 publish('OFF', device, s.off);
                 this.active.delete(device);
-            } else if (now >= s.nextRenewAt && now < s.deadline - RENEW_EARLY_MS) {
+            } else if (now >= s.nextRenewAt && now < s.deadline - LAST_RENEW_MS) {
                 // Not a confirmation: request an extension and retry if it is
                 // blocked. The ECU may already have expired while moving.
                 const remainingS = Math.ceil((s.deadline - now) / 1000);
@@ -84,6 +89,7 @@ class ComfortAuto {
 
         const startUntil = Number.isFinite(cfg.startUntil) ? cfg.startUntil : now + START_WINDOW_MS;
         if (now >= startUntil) { this.fired = true; this.coldSince = null; return out; }
+        const retryUntil = Number.isFinite(cfg.retryUntil) ? Math.max(startUntil, cfg.retryUntil) : startUntil;
         const plan = [];
         const secs = (minutes) => {
             if (!Number.isInteger(minutes) || minutes < 1 || minutes > 20) throw new RangeError('Duration must be 1..20 minutes');
@@ -105,7 +111,7 @@ class ComfortAuto {
         this.coldSince = null;
         for (const [device, seconds, data, off] of plan) {
             const s = { duration: seconds, deadline: 0, off, on: data,
-                pending: true, startUntil, attempts: 0, nextAttemptAt: now,
+                pending: true, startUntil: retryUntil, attempts: 0, nextAttemptAt: now,
                 inFlight: null, nextRenewAt: Infinity };
             this.active.set(device, s);
             this.issueStart(device, s, now, out, cfg);
@@ -177,11 +183,12 @@ class ComfortAuto {
                 else s.nextRenewAt = s.deadline > now + SEAT_MODULE_MAX_RENEW_AGE_MS ? now + SEAT_MODULE_RENEW_MS : Infinity;
                 return;
             }
-            s.nextRenewAt = ok
+            // A renewal that already lasts until the end needs no successor.
+            s.nextRenewAt = ok && now + intent.data.seconds * 1000 >= s.deadline - 2000 ? Infinity : ok
                 ? now + intent.data.seconds * 1000 - RENEW_EARLY_MS
                 : now + (unsent ? UNSENT_RETRY_MS : RENEW_RETRY_MS);
         }
     }
 }
-module.exports = { ComfortAuto, COLD_DWELL_MS, SENSOR_AGE_MS, SEGMENT_SECONDS, START_WINDOW_MS,
+module.exports = { ComfortAuto, COLD_DWELL_MS, SENSOR_AGE_MS, SEGMENT_SECONDS, START_WINDOW_MS, START_RETRY_MS,
     START_MAX_ATTEMPTS, SEAT_MODULE_MAX_RENEW_AGE_MS };

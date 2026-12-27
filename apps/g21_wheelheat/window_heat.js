@@ -130,7 +130,7 @@ class WindowHeat {
         }
     }
     /** Once per drive, before the first press: only verified IHKA variants. */
-    async ensureIdentity(now) {
+    async ensureIdentity(now, until = 0) {
         const idt = this.identity;
         if (idt.state !== 'unknown') return idt.state === 'ok';
         if (now < idt.nextAt) return false;
@@ -156,7 +156,7 @@ class WindowHeat {
         }
         idt.fails++;
         idt.nextAt = now + READ_RETRY_MS;
-        if (idt.fails >= MAX_READ_FAILS)
+        if (idt.fails >= MAX_READ_FAILS && now >= until)
             return block('IHKA identity unreadable', 'IHKA identification (22 F150) unreadable: ' +
                 (r.error || 'no reply') + '; nothing sent | ' + (r.raw || '-'));
         return false;
@@ -176,6 +176,8 @@ class WindowHeat {
      * exchange per channel. */
     async step(ctx) {
         const { now, cfg } = ctx;
+        // Unanswered reads are repeated until the start window ends.
+        this.startUntil = Number.isFinite(ctx.startUntil) ? ctx.startUntil : 0;
         if (ctx.ignition !== this.ignition) {
             this.reset(ctx.ignition);
             this.resume(now);
@@ -303,13 +305,13 @@ class WindowHeat {
         if (now < c.nextAt) return;
 
         if (c.state === 'starting') {
-            if (!(await this.ensureIdentity(now))) {
+            if (!(await this.ensureIdentity(now, this.startUntil))) {
                 if (this.identity.state === 'blocked') this.finish(id, this.identity.note);
                 return;
             }
             const r = await this.read(id, c, now);
             if (r.error) {
-                if (c.fails >= MAX_READ_FAILS) {
+                if (c.fails >= MAX_READ_FAILS && now >= this.startUntil) {
                     this.finish(id, 'IHKA status unreadable');
                     this.io.record('WINDOW START FAILED', w.name + ': IHKA D8DB unreadable (' + r.error + '); nothing sent');
                 }
@@ -402,7 +404,7 @@ class WindowHeat {
                 return;
             }
             // Only a window taken over from the last ignition is not identified yet.
-            if (!(await this.ensureIdentity(now))) {
+            if (!(await this.ensureIdentity(now, c.stopUntil))) {
                 if (this.identity.state === 'blocked' || now >= c.stopUntil) {
                     this.finish(id, 'OFF unconfirmed');
                     this.io.record('WINDOW STOP UNCONFIRMED', w.name + ': IHKA not identified; use the button');

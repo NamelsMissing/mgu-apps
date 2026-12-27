@@ -1,5 +1,18 @@
 # Heating Comfort changelog
 
+## 0.6.10
+
+Logs of a G30 of 26 and 27 December (#30): many read requests got no reply, and the head unit's transport then turned further requests away for 2-4 s. In one drive the passenger seat, in the next the driver seat was given up. Why replies get lost in that car is not known yet; the new `DIAG TRAFFIC` log line is meant to show it. Checked with offline simulations only, not in a car.
+
+- A read without a reply is asked once more at once, and it no longer uses up one of the six start attempts. An ON command whose result is unknown is still never repeated.
+- Identity and coding of a seat module are checked during the 15 s cold dwell and confirmed once per ignition instead of before every command. The seat level is still read directly before every command.
+- A heater planned within the 2-minute start window keeps trying until 4 minutes after ignition ON.
+- Steering wheel (and seats driven by the BDC): the renewal starts 60 s before the BDC timer ends instead of 12 s, so lost replies no longer end the heating after about 4 minutes. A single OFF reading after that timer no longer ends the cycle.
+- If the OFF of a seat module cannot be sent, the log says `OFF NOT SENT`; the app then reads whether the module switched off by itself (`SEAT OFF`) and only otherwise reports `STOP UNCONFIRMED`.
+- Rear window / defrost: unanswered IHKA reads before the start are repeated instead of giving up after three.
+- New log line `DIAG TRAFFIC` (at most once a minute, only if something was unusual): own requests answered / without reply / late / turned away, and control unit and identifier of replies to other apps. Reply data are never logged.
+- The console no longer lists the app's own events a second time as `SDK` lines.
+
 ## 0.6.9
 
 - Fix (cars whose steering wheel or seats are heated by the BDC, e.g. G21): turning off **Steering wheel heating** or a seat's heating setting while it heats now switches that heater OFF. Before, it kept heating, including renewals, until the configured time ended.

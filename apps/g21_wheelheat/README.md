@@ -42,6 +42,8 @@ Route per channel:
 - Unresolved routes are retried: up to 5 runs per ignition (20–30 s apart), then every 10 min; a new
   ignition starts again. Confirmed-absent modules are not polled again.
 - Each selected seat can wait for route detection throughout the two-minute ignition start window.
+- A heater planned in that window keeps trying until 4 minutes after ignition ON if the diagnostic channel loses
+  its requests (0.6.10). `DIAG TRAFFIC` in the log shows lost, late and refused requests and other apps' traffic.
   A detected heating channel can start while the other channels are still being checked.
 - Seat ON/EXTEND is checked against the route again right before every write. If a route stops being
   verified during a session, the app cancels the schedule and requests a guarded OFF through the
@@ -89,8 +91,8 @@ BDC_G11 since 0.6.4: `D737` / `D72A`, or its own seat heating reported as not fi
 missing, the Comfort tab and the `SKIP` log line name it, for example `SMFA: BDC variant … not verified`.
 
 The first request requires a fresh, valid OFF reading. The app renews the same acknowledged level
-about once per minute when the remaining duration needs it. Every renewal and OFF checks the module's
-identity and current level. If the module reports a different level, the app relinquishes control.
+about once per minute when the remaining duration needs it. Every renewal and OFF reads the module's
+current level first; its identity and coding are confirmed once per ignition (0.6.10). If the module reports a different level, the app relinquishes control.
 A manual selection of the same level produces the same readback. Changing the configured level
 ends the current seat-heating cycle, and the new setting applies at the next eligible start.
 Commands and acknowledgements are tracked independently for each seat.

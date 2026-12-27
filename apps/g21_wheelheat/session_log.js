@@ -33,7 +33,8 @@ function sessionWarnings(ctx, sinceAt, maxLines) {
         const raw = readTail(path.join(ctx.dataDir, id + suffix), RAW_FILE_TAIL_BYTES);
         for (const line of raw.split(/\r?\n/)) {
             const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z)\s+(.+)$/.exec(line);
-            if (!match || !WARNING_RE.test(match[2])) continue;
+            // Our own events are already in the console.
+            if (!match || !WARNING_RE.test(match[2]) || /\[(?:HEAT EVENT|HEATER STATUS SNAPSHOT)\]/.test(match[2])) continue;
             const at = Date.parse(match[1]);
             if (!Number.isFinite(at) || at < wanted) continue;
             all.push({ at, kind: 'SDK', message: match[2].slice(0, 270) });

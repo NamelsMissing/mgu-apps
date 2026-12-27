@@ -84,3 +84,14 @@ test('USSO and analytics noise are grouped in SDK debug while TASU errors stay v
         assert(Log.filterEvents(events, 'SDK debug').some(e => /timeout.*×2/.test(e.message)));
     } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
+
+test('own events mirrored into the app log are not listed a second time as SDK lines', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wheelheat-dup-'));
+    const now = Date.parse('2026-12-27T08:40:00.000Z');
+    fs.writeFileSync(path.join(dir, 'g21_wheelheat.log'), [
+        '2026-12-27T08:40:05.000Z INFO [HEAT EVENT] STATUS ERROR Passenger seat: transport refused',
+        '2026-12-27T08:40:06.000Z INFO [HEATER STATUS SNAPSHOT] DID 0xD074 Read error: transport refused',
+        '2026-12-27T08:40:07.000Z SDK_ERROR something else'].join('\n') + '\n');
+    const events = Log.sessionWarnings({ dataDir: dir, spec: { id: 'g21_wheelheat' } }, now);
+    assert.deepEqual(events.map(e => e.message), ['SDK_ERROR something else']);
+});

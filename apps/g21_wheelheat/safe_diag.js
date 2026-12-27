@@ -8,7 +8,10 @@ const W = require('./window_heat');
 // The head unit's transport turned the request away: it was NOT sent to the
 // car, so asking again is not a repeated command (same rule as Light Show).
 const REFUSED_RE = /transport refused: .*(TEMPORARILY_NOT_ACCEPTED|BUSY)/i;
-const REFUSED_PAUSES = [250, 500, 1000];
+// After an unanswered request the transport stayed busy for 2-4 s (logs in #30).
+const REFUSED_PAUSES = [250, 500, 500, 500, 500, 500, 500];
+const MODULE_OK_MS = 30 * 60000;
+const LATE_MS = 30000;
 const refused = e => REFUSED_RE.test(String(e && e.message || e));
 const pause = ms => new Promise(r => setTimeout(r, ms));
 class SafeDiag {
@@ -17,6 +20,16 @@ class SafeDiag {
         this.target = target;
         this.probeDid = probeDid;
         this.diag = new Diag(ctx.signals, ctx.log);
+        this.moduleOk = Object.create(null); // side -> { id, coded } times of live checks this ignition
+        this.current = null;                 // own request waiting for its reply
+        this.lost = [];                      // own requests that got no reply in time
+        this.resetTraffic();
+        // TASU broadcasts every reply, also those to other apps.
+        if (typeof this.diag.on === 'function') {
+            this.diag.on('frame', f => this.onFrame(f));
+            this.diag.on('tasError', e => this.countError(String(e)));
+            this.diag.on('tasReject', c => this.countError('reject 0x' + hex(c)));
+        }
         this.speed = null;
         this.speedAt = 0;
         this.verifiedAt = Object.create(null);
@@ -91,12 +104,71 @@ class SafeDiag {
         this.lastWriteAt = 0;
         return Infinity;
     }
+    resetTraffic() {
+        this.traffic = { sent: 0, answered: 0, noReply: 0, refused: 0, late: 0, lateMs: 0,
+            others: new Map(), errors: new Map() };
+    }
+    countError(text) { this.traffic.errors.set(text, (this.traffic.errors.get(text) || 0) + 1); }
+    /** Read-only bookkeeping: whose reply is this? Never stores reply data. */
+    onFrame(f) {
+        const u = f && f.uds;
+        if (!u || !u.length || (u[0] === 0x7F && u[2] === 0x78)) return;
+        const mine = r => r && f.ecu === r.target && (u[0] === 0x7F ? u[1] === r.sid :
+            u[0] === r.sid + 0x40 && r.data.slice(0, 2).every((b, i) => u[i + 1] === b));
+        if (mine(this.current)) return;
+        const now = Date.now();
+        this.lost = this.lost.filter(r => now - r.at < LATE_MS && now >= r.at);
+        const late = this.lost.findIndex(mine);
+        if (late >= 0) {
+            this.traffic.late++;
+            this.traffic.lateMs = Math.max(this.traffic.lateMs, now - this.lost[late].at);
+            this.lost.splice(late, 1);
+            return;
+        }
+        const key = '0x' + hex(f.ecu) + ' ' + bytes(u.slice(0, 3));
+        const others = this.traffic.others;
+        if (others.has(key) || others.size < 40) others.set(key, (others.get(key) || 0) + 1);
+    }
+    /** One line for the log, or '' if there was nothing unusual. Resets the counters. */
+    trafficLine() {
+        const t = this.traffic;
+        this.resetTraffic();
+        if (!t.noReply && !t.refused && !t.late && !t.others.size && !t.errors.size) return '';
+        const top = map => Array.from(map).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => k + ' x' + n).join(', ');
+        const count = Array.from(t.others.values()).reduce((a, b) => a + b, 0);
+        return 'own requests ' + t.sent + ': answered ' + t.answered + ', no reply ' + t.noReply +
+            ' (late ' + t.late + (t.late ? ', up to ' + t.lateMs + ' ms' : '') + '), turned away ' + t.refused +
+            ' | replies to other apps ' + count + (count ? ': ' + top(t.others) : '') +
+            (t.errors.size ? ' | transport events ' + top(t.errors) : '');
+    }
+    /** Forget the live seat-module checks (new ignition, re-detection). */
+    resetModules() { this.moduleOk = Object.create(null); }
+
+    async exchange(target, sid, data, timeoutMs, accept, options) {
+        const own = this.current = { target, sid, data: Array.from(data), at: Date.now() };
+        this.traffic.sent++;
+        try {
+            const reply = await this.diag.physical(target, sid, data, timeoutMs, accept, options);
+            if (reply) this.traffic.answered++;
+            else { this.traffic.noReply++; this.lost.push(own); }
+            return reply;
+        } catch (e) {
+            if (refused(e)) { this.traffic.sent--; this.traffic.refused++; }
+            throw e;
+        } finally { if (this.current === own) this.current = null; }
+    }
+    /** A read that got no reply is asked once more; reading twice is harmless. */
+    async readRequest(target, data, timeoutMs, accept, options, allowed) {
+        const reply = await this.request(target, 0x22, data, timeoutMs, accept, options, allowed);
+        if (reply || !this.online || (allowed && !allowed())) return reply;
+        return this.request(target, 0x22, data, timeoutMs, accept, options, allowed);
+    }
     /** One physical request. Only a request the transport refused is repeated
-     * (bounded, about 2 s); `allowed` is checked again before each repeat. A
+     * (bounded, about 3 s); `allowed` is checked again before each repeat. A
      * request that may have reached the car is never repeated here. */
     async request(target, sid, data, timeoutMs, accept, options, allowed) {
         for (let i = 0; ; i++) {
-            try { return await this.diag.physical(target, sid, data, timeoutMs, accept, options); }
+            try { return await this.exchange(target, sid, data, timeoutMs, accept, options); }
             catch (e) {
                 if (!refused(e) || i >= REFUSED_PAUSES.length) throw e;
                 await pause(REFUSED_PAUSES[i]);
@@ -113,7 +185,7 @@ class SafeDiag {
         this.busy = true;
         const data = [did >> 8, did & 255];
         try {
-            const u = await this.request(this.target, 0x22, data, 2300, replyTo(0x22, data),
+            const u = await this.readRequest(this.target, data, 2300, replyTo(0x22, data),
                 Object.assign({}, options, { maxRetries: 0 }));
             if (u && u.length > 3 && u[0] === 0x62 && u[1] === data[0] && u[2] === data[1]) {
                 this.verifiedAt[did] = Date.now();
@@ -158,7 +230,7 @@ class SafeDiag {
         this.busy = true;
         const data = [W.DID_ID >> 8, W.DID_ID & 255];
         try {
-            const u = await this.request(W.IHKA, 0x22, data, 2300, W.acceptRead(W.DID_ID),
+            const u = await this.readRequest(W.IHKA, data, 2300, W.acceptRead(W.DID_ID),
                 { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 });
             const index = u && u[0] === 0x62 ? W.indexOf(Array.from(u).slice(3)) : null;
             if (index) return { ok: true, index, raw: bytes(u) };
@@ -173,7 +245,7 @@ class SafeDiag {
         this.busy = true;
         const data = [W.DID_STATUS >> 8, W.DID_STATUS & 255];
         try {
-            const u = await this.request(W.IHKA, 0x22, data, 2300, W.acceptStatus,
+            const u = await this.readRequest(W.IHKA, data, 2300, W.acceptStatus,
                 { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 });
             if (u && u[0] === 0x62 && u.length > 3)
                 return { ok: true, status: W.decodeStatus(Array.from(u).slice(3)), raw: bytes(u) };
@@ -300,6 +372,45 @@ class SafeDiag {
         return false;
     }
 
+    /** Live identity and coding of a seat module. Neither can change during a
+     * drive: once confirmed they are not asked again this ignition, so a lost
+     * reply does not throw away what is already known. Null = confirmed. */
+    async checkModule(side, needCoding, request) {
+        const module = E.SEAT_MODULES[side];
+        const known = this.moduleOk[side] = this.moduleOk[side] || { id: 0, coded: 0 };
+        const fresh = at => at > 0 && Date.now() >= at && Date.now() - at < MODULE_OK_MS;
+        if (!fresh(known.id)) {
+            const id = E.classify(E.ID_DID, await request(0x22, [E.ID_DID >> 8, E.ID_DID & 255]));
+            if (id.state !== 'ok' || bytes(id.payload.slice(0, 3)).replace(/ /g, '') !== module.index)
+                return { state: id.state === 'ok' ? 'unsupported' : 'unreadable',
+                    detail: 'Live ' + module.sgbd + ' identification unavailable' + (id.state === 'timeout' ? ' (no reply)' : ''),
+                    nrc: id.nrc, noReply: id.state === 'timeout' };
+            known.id = Date.now();
+        }
+        if (needCoding && !fresh(known.coded)) {
+            const codedDid = E.MODULE_DID.coded;
+            const coded = E.classify(codedDid, await request(0x22, [codedDid >> 8, codedDid & 255]));
+            if (coded.state !== 'ok' || E.codedSeatHeating(coded.payload) !== '2-circuit')
+                return { state: coded.state === 'ok' ? 'unsupported' : 'unreadable',
+                    detail: coded.state === 'timeout' ? 'D701 coding: no reply' : 'D701 does not confirm 2-circuit seat heating',
+                    nrc: coded.nrc, noReply: coded.state === 'timeout' };
+            known.coded = Date.now();
+        }
+        return null;
+    }
+    /** Read-only: do the checks above before the start, while the app waits anyway. */
+    async prepareSeatModule(side, allowed) {
+        const known = this.moduleOk[side];
+        if (this.busy || !this.online || (known && known.id && known.coded)) return;
+        this.busy = true;
+        const options = { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 };
+        try {
+            await this.checkModule(side, true, (sid, data) =>
+                this.readRequest(E.SEAT_MODULES[side].addr, data, 1500, replyTo(sid, data), options, allowed));
+        } catch (_) { /* busy transport: the start itself asks again */ }
+        finally { this.busy = false; }
+    }
+
     /** Use the documented seat-module heating levels and OFF. Keep the live
      * identity, readback and write in one diagnostic operation. */
     async autoWriteSeatModule(side, action, expectedLevel, allowed, beforeWrite = () => true) {
@@ -320,21 +431,12 @@ class SafeDiag {
         this.busy = true;
         const options = { maxRetries: 0, callTimeoutMs: 2300, hardTimeoutMs: 3000 };
         const request = (sid, data) =>
-            this.request(module.addr, sid, data, 1500, replyTo(sid, data), options, ready);
+            this.readRequest(module.addr, data, 1500, replyTo(sid, data), options, ready);
         const did = [E.MODULE_DID.seat >> 8, E.MODULE_DID.seat & 255];
         let sentAt = null;
         try {
-            const id = E.classify(E.ID_DID, await request(0x22, [E.ID_DID >> 8, E.ID_DID & 255]));
-            if (id.state !== 'ok' || bytes(id.payload.slice(0, 3)).replace(/ /g, '') !== module.index)
-                return { state: id.state === 'ok' ? 'unsupported' : 'unreadable',
-                    detail: 'Live ' + module.sgbd + ' identification unavailable', nrc: id.nrc };
-            if (starting) {
-                const codedDid = E.MODULE_DID.coded;
-                const coded = E.classify(codedDid, await request(0x22, [codedDid >> 8, codedDid & 255]));
-                if (coded.state !== 'ok' || E.codedSeatHeating(coded.payload) !== '2-circuit')
-                    return { state: coded.state === 'ok' ? 'unsupported' : 'unreadable',
-                        detail: 'D701 does not confirm 2-circuit seat heating', nrc: coded.nrc };
-            }
+            const problem = await this.checkModule(side, starting, request);
+            if (problem) return problem;
             for (let round = 0; ; round++) {
                 if (!ready()) return { state: 'blocked', detail: 'Conditions changed during identification' };
                 const reply = await request(0x22, did);
@@ -342,7 +444,7 @@ class SafeDiag {
                 const decoded = read.state === 'ok' ? E.decodeModuleSeat(read.payload) : null;
                 if (!decoded || !decoded.complete || read.length !== E.D714_LENGTH)
                     return { state: 'unreadable', detail: 'D714 ' + (read.state === 'ok' ?
-                        'invalid seat readback ' + bytes(reply) : errorFor(reply)), nrc: read.nrc };
+                        'invalid seat readback ' + bytes(reply) : errorFor(reply)), nrc: read.nrc, noReply: read.state === 'timeout' };
                 if (decoded.level !== expectedLevel)
                     return { state: 'different', level: decoded.level, detail: 'D714 reports level ' + decoded.level };
                 if (!ready()) return { state: 'blocked', detail: 'Conditions changed during seat readback' };
@@ -354,7 +456,7 @@ class SafeDiag {
                 sentAt = this.lastWriteAt = Date.now();
                 let ack;
                 try {
-                    ack = await this.diag.physical(module.addr, 0x2E, [...did, action, 0, 0, 0, 0, 0, 0], 1500,
+                    ack = await this.exchange(module.addr, 0x2E, [...did, action, 0, 0, 0, 0, 0, 0], 1500,
                         replyTo(0x2E, did), options);
                 } catch (e) {
                     if (!refused(e)) throw e;

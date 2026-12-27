@@ -6,7 +6,7 @@ const path = require('path');
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const B = require('./logic');
-const { ComfortAuto, START_WINDOW_MS, SEAT_MODULE_MAX_RENEW_AGE_MS } = require('./comfort_auto');
+const { ComfortAuto, START_WINDOW_MS, START_RETRY_MS } = require('./comfort_auto');
 const { SafeDiag, bytes, refused } = require('./safe_diag');
 const Log = require('./session_log');
 const Cycle = require('./cycle_policy');
@@ -27,6 +27,10 @@ const STOP_RETRY_MS = 2000, STOP_UNSENT_MAX_MS = 120000;
 // The seat modules switch off about 120 s after an ON (observed at the SMFA).
 const SEAT_MODULE_ENDS_MS = 110000, SEAT_MODULE_UNTIL_MS = 125000;
 const READBACK_FRESH_MS = 10000;
+// A renewal is always preceded by a reading that still shows our own level.
+const SEAT_MODULE_RENEW_LIMIT_MS = 105000;
+const TRAFFIC_LOG_MS = 60000;
+const noReply = info => /no ecu response/i.test(String(info || ''));
 
 mgu.run({
     startBeforeScreen: true,
@@ -84,6 +88,9 @@ mgu.run({
         const stopAttempts = new Map();
         const stopRetry = new Map(); // name -> { nextAt, until } while an OFF could not be sent
         const alreadyOnSeen = new Map();
+        // Seat modules whose OFF could not be sent: read whether they are OFF.
+        const offChecks = new Map(); // name -> { module, nextAt, until }
+        let trafficAt = Date.now();
         const windows = new W.WindowHeat({
             readIdentity: () => ctl.readIhkaIdentity(),
             readStatus: () => ctl.readIhkaStatus(),
@@ -308,6 +315,8 @@ mgu.run({
                     pendingStops.clear();
                     stopAttempts.clear();
                     stopRetry.clear();
+                    offChecks.clear();
+                    ctl.resetModules();
                     acknowledged.clear();
                     deviceStatus.clear();
                     wheelCheck = null;
@@ -428,6 +437,14 @@ mgu.run({
                 deviceStatus.set(name, { ...previous, level, source, requested, at: Date.now(),
                     confirmedAt: previous && previous.confirmedAt || (confirmed ? Date.now() : null),
                     nextRead: Date.now() + (confirmed ? 15000 : 5000) });
+                // One OFF reading after our timer may be a pause of the heating
+                // element: only a second one ends the cycle.
+                if (level === 0 && cycle.channels[name] === 'confirmed' && cycle.own[name] &&
+                    Date.now() >= cycle.own[name].ends) {
+                    const offSeen = (previous && previous.offSeen || 0) + 1;
+                    deviceStatus.get(name).offSeen = offSeen;
+                    if (offSeen < 2) continue;
+                } else if (level !== null) deviceStatus.get(name).offSeen = 0;
                 if (confirmed && cycle.channels[name] !== 'confirmed') {
                     markChannel(name, 'confirmed');
                     ctx.settings.set('_autoCycleAt', Date.now());
@@ -447,6 +464,29 @@ mgu.run({
                     forgetSeatModuleActivation(name);
                     record('MANUAL OVERRIDE', name + ' changed at ' + source);
                 }
+            }
+        }
+
+        /** Read-only: did the seat module switch off by itself? */
+        async function checkSeatOff() {
+            for (const [name, check] of offChecks) {
+                if (Date.now() < check.nextAt) continue;
+                if (!vehicleReportsOn || !ctl.online) return;
+                let level = null;
+                try {
+                    const reply = E.classify(E.MODULE_DID.seat, await ctl.probe(check.module.addr, E.MODULE_DID.seat));
+                    const seat = reply.state === 'ok' && E.decodeModuleSeat(reply.payload);
+                    if (seat) level = seat.level;
+                } catch (_) { /* busy: ask again below */ }
+                if (offChecks.get(name) !== check) return;
+                if (level === 0) {
+                    offChecks.delete(name);
+                    record('SEAT OFF', name + ' is OFF (' + check.module.id + ' D714); switched off by its own timer');
+                } else if (Date.now() >= check.until) {
+                    offChecks.delete(name);
+                    record('STOP UNCONFIRMED', name + ': ' + (level === null ? check.module.id + ' unreadable' :
+                        'still at level ' + level) + '; use the button');
+                } else check.nextAt = Date.now() + 5000;
             }
         }
 
@@ -543,12 +583,15 @@ mgu.run({
                     return now < intent.startUntil && temp.value !== null && temp.value <= c.belowTemp &&
                         temp.at <= now && now - temp.at <= 120000;
                 }
-                return active && now < active.deadline && age >= 0 && age < SEAT_MODULE_MAX_RENEW_AGE_MS;
+                return active && now < active.deadline && age >= 0 && age < SEAT_MODULE_RENEW_LIMIT_MS;
             };
 
             if (stopping && Date.now() - activation.sentAt >= SEAT_MODULE_STOP_MAX_AGE_MS) {
                 forgetSeatModuleActivation(name);
-                record('STOP UNCONFIRMED', name + ': ' + module.id + ' activation timed out of app tracking');
+                offChecks.set(name, { module, nextAt: activation.sentAt + SEAT_MODULE_UNTIL_MS,
+                    until: activation.sentAt + SEAT_MODULE_UNTIL_MS + 60000 });
+                record('OFF NOT SENT', name + ': ' + module.id + ' did not answer in time; it normally switches off by ' +
+                    'itself about 120 s after the last command, checking');
                 return false;
             }
             await writeCooldown(allowed);
@@ -575,7 +618,7 @@ mgu.run({
 
             // Nothing reached the seat module that could change its state.
             const notSent = result.sentAt == null;
-            intent.unsent = !ok && notSent && (result.state === 'blocked' || refused(result.detail) ||
+            intent.unsent = !ok && notSent && (result.state === 'blocked' || result.noReply || refused(result.detail) ||
                 stopping && result.state === 'unreadable' && result.nrc == null);
             if (starting && result.state === 'different') {
                 markChannel(name, 'manual');
@@ -692,7 +735,7 @@ mgu.run({
                     generation === cancelGeneration && cycle.mayContinue() && startAllowed() &&
                     (!ctl.verifiedFor(did) ? ctl.readRetryable :
                         !ctl.motionKnown);
-                intent.unsent = refused(ctl.info) || ctl.verifiedFor(did);
+                intent.unsent = refused(ctl.info) || noReply(ctl.info) || ctl.verifiedFor(did);
                 lastAction = intent.device + ': NOT sent (DID 0x' + did.toString(16).toUpperCase() + ': ' + ctl.info + ').';
                 record('BLOCK', lastAction);
                 return false;
@@ -705,7 +748,7 @@ mgu.run({
                 if (!ctl.verifiedFor(did)) await ctl.read(did);
                 if (!stillAllowed() || !ctl.verifiedFor(did)) {
                     intent.retryable = stillAllowed() && ctl.readRetryable;
-                    intent.unsent = refused(ctl.info);
+                    intent.unsent = refused(ctl.info) || noReply(ctl.info);
                     return { ok: false, nrc: null, blocked: true };
                 }
                 if (intent.type === 'OFF' && cycle.channels[intent.device] === 'confirmed') {
@@ -971,6 +1014,7 @@ mgu.run({
         function redetect() {
             if (ecuBusy) return;
             ecuForce = true;
+            ctl.resetModules();
             ecuDone = false;
             ecuAttempts = 0;
             ecuState = 'DETECTION REQUESTED';
@@ -1114,6 +1158,7 @@ mgu.run({
                 }
                 const ignition = cycle.onAt;
                 cfg.startUntil = ignition + START_WINDOW_MS;
+                cfg.retryUntil = ignition + START_RETRY_MS;
                 // STOP has priority over any new work. OFF writes are limited
                 // to heaters with a positive ACK for our own earlier ON/EXTEND.
                 for (const name of Array.from(pendingStops)) {
@@ -1165,7 +1210,7 @@ mgu.run({
                     : !ctl.motionKnown ? 'NO FRESH SPEED'
                     : Array.from(auto.active.values()).some(s => s.pending) ? 'START RETRY PENDING'
                     : auto.active.size ? 'HEATING COMMANDS UNDER MONITORING'
-                    : pendingStops.size ? 'SWITCHING OFF, WAITING FOR ECU'
+                    : pendingStops.size || offChecks.size ? 'SWITCHING OFF, WAITING FOR ECU'
                     : auto.fired ? 'START PLAN FINISHED FOR THIS DRIVE'
                     : now >= cfg.startUntil ? 'START WINDOW EXPIRED' :
                         reading.value > cfg.belowTemp ? 'ABOVE LIMIT' : 'COLD DWELL / READY';
@@ -1182,6 +1227,13 @@ mgu.run({
                     lastConditionsKey = condKey;
                     record('START CONDITIONS', 'cycle=' + cond.cycle.state + '; evidence=' + cond.cycle.evidence +
                         '; missing=' + cond.cycle.missing + '; final=' + cond.blocking);
+                }
+                // Use the cold dwell to check the seat modules (read-only).
+                if (canStart && !auto.fired && reading.value !== null && reading.value <= cfg.belowTemp) {
+                    for (const side of ['driver', 'passenger']) {
+                        if (!cfg.seatModuleRoutes[side] || !auto.coldSince || Date.now() - auto.coldSince > 11000) continue;
+                        await ctl.prepareSeatModule(side, () => vehicleReportsOn && cycle.onAt === ignition);
+                    }
                 }
                 const pendingBefore = Array.from(auto.active).filter(([, s]) => s.pending).map(([name]) => name);
                 const intents = auto.step({ now, tempC: reading.value, tempAt: reading.at,
@@ -1219,12 +1271,20 @@ mgu.run({
                 }
                 await checkSteeringWheel();
                 await monitorHeaters();
+                await checkSeatOff();
+                const traffic = Date.now() - trafficAt;
+                if (traffic >= TRAFFIC_LOG_MS || traffic < 0) {
+                    trafficAt = Date.now();
+                    const line = ctl.trafficLine();
+                    if (line && vehicleReportsOn) record('DIAG TRAFFIC', line);
+                }
                 // Rear window / windscreen: virtual climate-panel button
                 // presses with an app-side timer (window_heat.js).
                 await windows.step({ now: Date.now(), ignition: cycle.onAt,
                     vehicleOn: vehicleReportsOn && cycle.mode === 'on' && cycle.onAt === ignition,
                     startAllowed: vehicleReportsOn && cfg.autoEnabled && permitted() && cycle.canStart() &&
                         now < cfg.startUntil && ctl.online,
+                    startUntil: cfg.retryUntil,
                     mayContinue: cycle.mayContinue(), tempC: reading.value, tempAt: reading.at, cfg });
             } catch (e) {
                 lastAction = 'Automatic heating error: ' + (e.message || String(e));
@@ -1303,7 +1363,7 @@ mgu.run({
             const status = !c.autoEnabled ? 'AUTOMATION OFF'
                     : Array.from(auto.active.values()).some(s => s.pending) ? 'WAITING FOR ECU / START RETRY'
                     : auto.active.size ? 'AUTOMATIC CYCLE SCHEDULED'
-                    : pendingStops.size || windows.stopping ? 'SWITCHING OFF, WAITING FOR ECU'
+                    : pendingStops.size || offChecks.size || windows.stopping ? 'SWITCHING OFF, WAITING FOR ECU'
                     : cycle.mode !== 'on' ? 'WAITING FOR VERIFIED IGNITION ON'
                     : !cycle.mayContinue() ? 'CANCELLED FOR THIS DRIVE'
                     : auto.fired ? 'CYCLE FINISHED FOR THIS DRIVE'

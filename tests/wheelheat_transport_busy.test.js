@@ -298,7 +298,7 @@ test('an ON the BDC executed although it answered NRC 25 is our own', async t =>
 });
 
 test('a BDC timer that ran out because the renewal was refused is not a manual change', async t => {
-    const car = g30((r, c) => c.from && Date.now() > c.from + 225000 && Date.now() < c.from + 246000 ? refuse() : undefined);
+    const car = g30((r, c) => c.from && Date.now() > c.from + 175000 && Date.now() < c.from + 246000 ? refuse() : undefined);
     const app = boot(t, car, Object.assign({}, wheelOnly, { wheelMins: 6 }));
     await app.tick(1000);
     await ignition(app, 30000);
@@ -492,4 +492,140 @@ test('G21: Automatic heating off before the start: nothing is ever written', asy
     await app.tick(1000);
     await ignition(app, 150000);
     assert.equal(app.writes(0x40).length, 0);
+});
+
+// --- 0.6.10: 26/27 December logs (#30). Requests get no reply, then the transport is busy ---
+const seat = (r, addr) => r.addr === addr && r.sid === 0x22;
+const both = { testNextStartup: false };
+
+test('lost replies of one seat module no longer use up its start attempts', async t => {
+    const car = g30(r => seat(r, 0x6D) && elapsed() > 15000 && elapsed() < 105000 ? null : undefined);
+    const app = boot(t, car, both);
+    await app.tick(1000);
+    await ignition(app, 125000);
+    assert.deepEqual([car.level(0x6D), car.level(0x6E)], [3, 3]);
+    assert.equal(app.events('START FAILED').length, 0);
+    assert.deepEqual(levels(app.writes(0x6D)), [3], 'one ON');
+});
+
+test('a planned heater keeps trying up to 4 minutes after ignition ON, not longer', async t => {
+    for (const [end, level] of [[170000, 3], [260000, 0]]) {
+        const car = g30(r => seat(r, 0x6E) && elapsed() > 15000 && elapsed() < end ? null : undefined);
+        const app = boot(t, car, both);
+        await app.tick(1000);
+        await ignition(app, 200000);
+        assert.equal(car.level(0x6E), level);
+        await app.tick(150000);
+        assert.equal(app.writes(0x6E).some(w => w.data[2] === 3), level === 3);
+        t.mock.timers.reset();
+    }
+});
+
+test('seat module identity and coding are confirmed once per ignition, the level before every write', async t => {
+    const car = g30();
+    const app = boot(t, car, Object.assign({}, both, { seatPassenger: false, seatMins: 4 }));
+    await app.tick(14000);
+    const from = car.sent.length;
+    await ignition(app, 270000);
+    const mine = car.sent.slice(from).filter(r => r.addr === 0x6D);
+    const count = did => mine.filter(r => r.did === did && r.sid === 0x22).length;
+    assert.deepEqual([count(0xF150), count(0xD701)], [1, 1]);
+    const writes = mine.filter(r => r.sid === 0x2E);
+    assert.deepEqual(levels(writes), [3, 3, 3, 3, 0]);
+    for (const w of writes) assert.deepEqual([mine[mine.indexOf(w) - 1].sid, mine[mine.indexOf(w) - 1].did], [0x22, 0xD714]);
+    const second = car.sent.length;
+    app.vehicle(5);
+    await app.tick(130000);
+    app.vehicle(10);
+    await app.tick(25000);
+    assert(car.sent.slice(second).some(r => r.addr === 0x6D && r.did === 0xF150), 'checked again after ignition OFF');
+});
+
+test('a module that turns out to be another variant is still never written', async t => {
+    const car = g30(r => seat(r, 0x6D) && r.did === 0xF150 && elapsed() > 14000 ? pos(0xF150, 0x0F, 0x2C, 0xB0) : undefined);
+    const app = boot(t, car, Object.assign({}, both, { seatPassenger: false }));
+    await app.tick(13000);
+    await ignition(app, 200000);
+    assert.equal(app.writes(0x6D).length, 0);
+});
+
+test('the wheel renewal starts a minute early, so a minute without replies does not end the heating', async t => {
+    const car = g30((r, c) => c.from && r.addr === 0x40 && Date.now() > c.from + 190000 && Date.now() < c.from + 250000 ? null : undefined);
+    const app = boot(t, car, Object.assign({}, wheelOnly, { wheelMins: 10 }));
+    await app.tick(1000);
+    await ignition(app, 30000);
+    car.from = app.writes(0x40)[0].at;
+    await app.tick(300000);
+    assert.equal(app.events('HEATER TIMER ENDED').length, 0);
+    assert.match(line(app, 'Steering wheel'), /BDC ON/);
+    await app.tick(320000);
+    assert.equal(levels(app.writes(0x40)).pop(), 0);
+    assert.equal(app.writes(0x40)[app.writes(0x40).length - 1].at - car.from < 606000, true);
+});
+
+test('a single OFF reading after the control unit timer does not end the wheel cycle', async t => {
+    let off = 0;
+    const car = g30((r, c) => {
+        // No renewal gets through; the element pauses for 5 s right after the timer.
+        if (!c.from || r.addr !== 0x40 || r.did !== 0xD074) return undefined;
+        const since = Date.now() - c.from;
+        if (since > 175000 && since < 241000) return null;
+        if (since >= 241000 && r.sid === 0x22) return since < 246000 && ++off ? pos(0xD074, 0, 0, 0, 1, 1) : pos(0xD074, 1, 0, 0x42, 2, 1);
+        return undefined;
+    });
+    const app = boot(t, car, Object.assign({}, wheelOnly, { wheelMins: 10 }));
+    await app.tick(1000);
+    await ignition(app, 30000);
+    car.from = app.writes(0x40)[0].at;
+    await app.tick(300000);
+    assert(off >= 1);
+    assert.equal(app.events('HEATER TIMER ENDED').length, 0);
+    assert.deepEqual(manual(app), []);
+});
+
+for (const [end, kind, re] of [[126000, 'SEAT OFF', /OFF \(SMFA D714\)/], [Infinity, 'STOP UNCONFIRMED', /unreadable; use the button/]])
+    test('an OFF that could not be sent is followed up by reading: ' + kind, async t => {
+        const car = g30((r, c) => c.from && r.addr === 0x6D && Date.now() > c.from + 118000 && Date.now() < c.from + 60000 + end ? null : undefined);
+        const app = boot(t, car, Object.assign({}, both, { seatPassenger: false }));
+        await app.tick(1000);
+        await ignition(app, 30000);
+        car.from = app.writes(0x6D)[0].at;
+        await app.tick(145000);
+        assert.match(app.screen(), /SWITCHING OFF, WAITING FOR ECU/);
+        await app.tick(120000);
+        assert.equal(app.events('OFF NOT SENT').length, 1);
+        assert.match(app.events(kind)[0].message, re);
+        assert.match(app.screen(), /CYCLE FINISHED FOR THIS DRIVE/);
+    });
+
+test('windows: unanswered IHKA reads are repeated until the start window ends', async t => {
+    const car = g30(r => r.addr === 0x78 && r.sid === 0x22 && elapsed() > 12000 && elapsed() < 90000 ? null : undefined);
+    const app = boot(t, car, { seatDriver: false, seatPassenger: false, rearWindowAuto: true, rearWindowMins: 5 });
+    await app.tick(1000);
+    app.vehicle(10);
+    await app.tick(110000);
+    assert.equal(car.heat[2], 1);
+});
+
+test('the log names late replies and other diagnostic apps, without any reply data', () => {
+    const { SafeDiag } = (() => {
+        for (const k of Object.keys(require.cache)) if (k.startsWith(APP)) delete require.cache[k];
+        const original = Module._load;
+        Module._load = function (request, parent, ...rest) { return request === './kit/diag' ? realDiag : original.call(this, request, parent, ...rest); };
+        try { return require(path.join(APP, 'safe_diag.js')); } finally { Module._load = original; }
+    })();
+    const ctl = new SafeDiag({ settings: { get: () => true }, log: { info() {}, warn() {} } }, 0x40, 0xD074);
+    assert.equal(ctl.trafficLine(), '');
+    const now = Date.now();
+    ctl.current = { target: 0x40, sid: 0x22, data: [0xD0, 0x74], at: now };
+    ctl.lost.push({ target: 0x6D, sid: 0x22, data: [0xF1, 0x50], at: now - 4000 });
+    ctl.diag.emit('frame', { ecu: 0x40, uds: [0x62, 0xD0, 0x74, 1] });          // ours
+    ctl.diag.emit('frame', { ecu: 0x6D, uds: [0x62, 0xF1, 0x50, 0x0F] });       // ours, 4 s late
+    ctl.diag.emit('frame', { ecu: 0x12, uds: [0x7F, 0x22, 0x78] });             // "pending" is no reply
+    for (let i = 0; i < 3; i++) ctl.diag.emit('frame', { ecu: 0x12, uds: [0x62, 0xF1, 0x90, 0x57, 0x42, 0x41] });
+    const text = ctl.trafficLine();
+    assert.match(text, /late 1, up to (39|40)\d\d ms/);
+    assert.match(text, /replies to other apps 3: 0x12 62 F1 90 x3/);
+    assert.doesNotMatch(text, /57|42 41/, 'never the data (e.g. a VIN)');
+    assert.equal(ctl.trafficLine(), '', 'counters start again');
 });
