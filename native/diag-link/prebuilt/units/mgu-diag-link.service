@@ -1,0 +1,25 @@
+[Unit]
+Description=Diag Link service
+RequiresMountsFor=/var/opt
+After=oapcontroller.service
+BindsTo=oapcontroller.service
+PartOf=oapcontroller.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/var/opt/mgu-diag-link/current/diag-link --app-gid 12202
+ExecStopPost=/var/opt/mgu-diag-link/current/diag-link --cleanup-firewall
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=mgu-diag-link
+RuntimeDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=yes
+TimeoutStartSec=15s
+TimeoutStopSec=15s
+KillMode=control-group
+SendSIGKILL=yes
+
+[Install]
+WantedBy=oapcontroller.service

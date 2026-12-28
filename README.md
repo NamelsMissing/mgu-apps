@@ -98,10 +98,11 @@ Use lighting effects only while safely parked in P on private ground, with nobod
 | App | Version | Status | What it does |
 | --- | --- | --- | --- |
 | [**Phone Terminal**](apps/mgu_phone_terminal/README.md) | **0.1.8** | Advanced | Temporary phone-browser terminal with QR pairing, commands, output and file downloads. Uses root privileges; verify local reachability and access controls on your MGU before relying on it. |
+| [**Diag Link**](apps/diag_link/README.md) | **1.3.0** | Experimental | Replaces OBD Bridge: MotorScope, bootmod3 and BimmerLink (experimental) read the car over its own Wi-Fi hotspot, no adapter needed; coding, clearing and actuators stay blocked. New: MotorScope fetches the service history of the head unit by itself when it connects. 1.3.0 is not yet tested in the car. |
 
 ### Background components installed with apps
 
-The same [store catalog](mgu-repo.json) lists **14 apps** and **12 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
+The same [store catalog](mgu-repo.json) lists **15 apps** and **14 native helper components**. These tools are dependencies, not additional user-facing MGU apps.
 
 | Helper | Version | Used by |
 | --- | --- | --- |
@@ -112,6 +113,7 @@ The same [store catalog](mgu-repo.json) lists **14 apps** and **12 native helper
 | `mgu-gamestation-retro` | **0.7.1** | On-demand GameStation native cartridge and disc cores, including melonDS, ParaLLEl N64, Supafaust, Gambatte, BlastEm, Beetle SuperGrafx, Handy, Gearcoleco, vecx, Atari800, PokeMini, Geolith, ClownMDEmu and threaded direct video |
 | `mgu-gif-net` | **0.1.0** | GIF Home phone management |
 | `mgu-light-net` | **0.1.0** | Light Show phone remote |
+| `mgu-diag-link` | **1.3.0** | Diag Link: diagnostic gateway and MotorScope interface, reachable only over the car hotspot |
 | `mgu-phone-bridge` | **0.1.6** | Phone Terminal |
 | `mgu-sound-net` | **0.1.0** | Active Sound phone link |
 | `mgu-sound-pcm` | **0.1.1** | Active Sound head-unit output |

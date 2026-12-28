@@ -1,0 +1,91 @@
+{
+  "id": "diag_link",
+  "title": "Diag Link",
+  "description": "Diagnostics over the car hotspot for MotorScope, BM3 and BimmerLink (experimental), and the service history of the head unit for MotorScope.",
+  "version": "1.3.0",
+  "vendor": "NamelsMissing",
+  "loggingId": "DLNK",
+  "iconGlyph": "network",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "mgu-diag-link": "1.3.0"
+  },
+  "signals": {
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    },
+    "com.harman.infotainment.systemfunctions.servicehistory.ServiceHistory": {
+      "_instances": "SystemFunctionsServiceHistoryInst1",
+      "_methods": [
+        "readServiceHistory"
+      ],
+      "_broadcasts": [
+        "serviceHistoryUpdated"
+      ]
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "title": "Diag Link",
+      "kind": "menu",
+      "items": [
+        [
+          "button",
+          "BTN_ENABLED",
+          "Enable / disable"
+        ],
+        [
+          "button",
+          "BTN_PROBE",
+          "Check route"
+        ],
+        [
+          "button",
+          "BTN_HISTORY",
+          "Read service history"
+        ],
+        [
+          "button",
+          "BTN_EXPORT",
+          "Save diagnostics"
+        ],
+        [
+          "button",
+          "BTN_LOG",
+          "Status / log"
+        ],
+        [
+          "button",
+          "BTN_OLDER",
+          "Older"
+        ],
+        [
+          "button",
+          "BTN_NEWER",
+          "Newer"
+        ],
+        [
+          "button",
+          "BTN_CLEAR",
+          "Clear view"
+        ],
+        [
+          "scroll",
+          "STATUS_TEXT",
+          "Loading..."
+        ]
+      ]
+    }
+  ],
+  "settings": [],
+  "mguAppStartType": "autostart"
+}

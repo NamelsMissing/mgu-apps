@@ -44,3 +44,11 @@ scale) and the signal scalings in `apps/eco_coach/decode.js` follow the Live Dat
 [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps),
 used under the MIT License above. The consumption model, the trip score, the interactive
 test and the simulated car are new repository code.
+
+## Diag Link
+
+`apps/diag_link` and `native/diag-link` are developed from OBD Bridge
+(`noahg_obdbridge` 1.2.4 and `mgu-obd-adapter` 1.2.3), Copyright (c) 2026 Noahbg,
+used under the MIT License. The full notice is in the `LICENSE` file of both
+folders. The service binary contains the Go standard library and runtime
+(BSD-3-Clause, `native/diag-link/prebuilt/LICENSE-GO.txt`).

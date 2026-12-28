@@ -1,0 +1,57 @@
+name: Diag Link
+on:
+  push:
+    paths:
+      - 'apps/diag_link/**'
+      - 'native/diag-link/**'
+      - 'kit/runtime/signals.js'
+      - 'mgu-repo.json'
+      - 'tests/diag_link*'
+      - 'tools/build_diag_link.js'
+      - '.github/workflows/diag-link.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.7'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...
+        working-directory: native/diag-link
+      # Real packets through real nftables rules, in an empty network namespace of the runner.
+      - name: Firewall rules let hotspot packets through
+        working-directory: native/diag-link
+        run: |
+          go test -c -o /tmp/diag-link.test .
+          sudo unshare -n sh -c 'ip link set lo up && DIAGLINK_EMULATOR_NFT_TEST=1 /tmp/diag-link.test -test.v -test.run "^TestEmulatorNFTPacketPath$"' | tee /tmp/nft.log
+          grep -q -- '--- PASS: TestEmulatorNFTPacketPath' /tmp/nft.log
+      - name: Committed binary is this source
+        run: node tools/build_diag_link.js && git diff --exit-code -- native/diag-link/prebuilt
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/diag_link.test.js
+      - run: node tests/diag_link_relay.test.js
+      - run: node tests/diag_link_tasu_session.test.js
+      - run: node tests/app_icons.test.js
+      - run: python3 tests/test_store_build.py
+      # The head unit runs Node 8.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '8.16.2'
+      - run: for f in apps/diag_link/*.js native/diag-link/*.js; do node --check "$f"; done
+      - run: node -e "['client','service-history','tasu-lock','tasu-relay','tasu-worker'].forEach(function (m) { require('./apps/diag_link/' + m); })"
