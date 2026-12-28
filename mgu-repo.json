@@ -475,14 +475,14 @@
       "id": "diag_link",
       "kind": "app",
       "title": "Diag Link",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "path": "apps/diag_link",
       "icon": "icon.png",
       "mguHmi": [
         "ID7"
       ],
       "requires": {
-        "mgu-diag-link": "1.4.0"
+        "mgu-diag-link": "1.4.1"
       },
       "build": {
         "python": "tools/build_store_app.py",
@@ -497,7 +497,7 @@
       "id": "mgu-diag-link",
       "kind": "tool",
       "title": "Diag Link service",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "path": "native/diag-link/prebuilt",
       "mguHmi": [
         "ID7"

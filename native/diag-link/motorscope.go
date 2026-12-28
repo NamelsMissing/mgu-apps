@@ -183,6 +183,10 @@ func (s *service) linkHandler(ctx context.Context) http.Handler {
 			fail(w, 403, "browser")
 			return
 		}
+		if !s.enabled() {
+			fail(w, 503, "disabled")
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

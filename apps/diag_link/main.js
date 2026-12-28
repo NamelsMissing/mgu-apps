@@ -6,7 +6,7 @@ const { request } = require('./client');
 const tasuRelay = require('./tasu-relay');
 const serviceHistory = require('./service-history');
 // Must equal app.json requires['mgu-diag-link'] (checked by tests).
-const SERVICE_VERSION = '1.4.0';
+const SERVICE_VERSION = '1.4.1';
 
 function readEvidence(value) { return value === 'positive_reply' ? 'live' : value === 'requested' ? 'requested' : 'unverified'; }
 const names = {
@@ -53,7 +53,7 @@ const clock = value => {
 function motorScopeLine(link, history) {
     const book = history.state === 'ok' ? history.count + (history.count === 1 ? ' entry' : ' entries') + ', read ' + clock(history.readAt) :
         history.state === 'reading' ? 'reading' : history.state === 'error' ? 'not readable' : 'not read yet';
-    return 'MotorScope: ' + (link.address || 'not available') + '    Service history: ' + book + '    Sent: ' + (clock(link.lastSync) || 'not yet');
+    return 'MotorScope: ' + (link.address || 'not available') + (Array.isArray(link.vehicleAddresses) && link.vehicleAddresses.length ? '  OBD: ' + link.vehicleAddresses.join(', ') : '') + '    Service history: ' + book + '    Sent: ' + (clock(link.lastSync) || 'not yet');
 }
 const controlErrors = {
     ENOENT: 'Service socket missing', ECONNREFUSED: 'Service is not accepting connections',

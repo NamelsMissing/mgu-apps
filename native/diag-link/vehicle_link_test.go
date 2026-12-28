@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -94,5 +95,26 @@ func TestVehicleLinkOffOpensNothing(t *testing.T) {
 	s.startVehicleLink(ctx, []link{loopbackLink()})
 	if len(s.snapshot().Link.VehicleAddresses) != 0 || n.count() != 0 {
 		t.Fatal("vehicle link opened while disabled")
+	}
+}
+
+// While the service is switched off, the interface answers nothing, at once,
+// not only after the run loop closes the listeners on its next pass.
+func TestLinkRefusedWhileDisabled(t *testing.T) {
+	s, h := linkTestService(linkTestVIN)
+	s.status.Enabled = false
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", linkInfoPath, nil))
+	if w.Code != 503 {
+		t.Fatalf("a disabled service must refuse info, got %d", w.Code)
+	}
+	if code, _ := ask(h, linkTestVIN, false); code != 503 {
+		t.Fatalf("a disabled service must refuse the history, got %d", code)
+	}
+	s.status.Enabled = true
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", linkInfoPath, nil))
+	if w.Code != 200 {
+		t.Fatalf("enabled again, info should answer, got %d", w.Code)
 	}
 }

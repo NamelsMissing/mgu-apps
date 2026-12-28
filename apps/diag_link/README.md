@@ -1,7 +1,7 @@
 # Diag Link
 
 Diag Link connects diagnostic apps to the car over its own Wi-Fi hotspot and
-hands the service history of the head unit to MotorScope. Version `1.4.0`
+hands the service history of the head unit to MotorScope. Version `1.4.1`
 includes the ID7 control app and the Store-managed `mgu-diag-link` service.
 
 It replaces OBD Bridge and keeps all of its functions.
@@ -27,7 +27,7 @@ The [service documentation](../../native/diag-link/README.md#motorscope-interfac
 describes the interface.
 
 **Tested so far:** simulated head unit and automated tests. The service history
-path, the OBD reach and version 1.4.0 have not been tested in a car yet.
+path, the OBD reach and version 1.4.1 have not been tested in a car yet.
 
 ## Diagnostic apps
 
@@ -93,12 +93,16 @@ work: identification, fault memory, live values and the ECU list. Coding,
 clearing faults and other writes stay blocked by the bridge; MotorScope shows
 them as blocked by Diag Link.
 
-### Changes in 1.4.0
+### Changes in 1.4.1
 
 - The MotorScope interface is now also offered on the vehicle interfaces, so the
   service history can be fetched over an OBD adapter, not only the hotspot. It
   stays read-only and VIN-bound. Whether the car passes the connection through
   to the head unit still needs a test in the car.
+- A vehicle-interface listener that does not open on the first try (port or
+  firewall not ready yet) is retried, and its firewall rule is kept in step even
+  without a hotspot. While the service is switched off, the interface answers
+  nothing at once. The current OBD address is shown in the status line.
 
 ### Changes in 1.3.0
 

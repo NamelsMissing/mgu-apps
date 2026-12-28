@@ -2,7 +2,7 @@
   "id": "diag_link",
   "title": "Diag Link",
   "description": "Diagnostics over the car hotspot for MotorScope, BM3 and BimmerLink (experimental), and the service history of the head unit for MotorScope, over the hotspot or an OBD adapter.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "vendor": "NamelsMissing",
   "loggingId": "DLNK",
   "iconGlyph": "network",
@@ -10,7 +10,7 @@
     "ID7"
   ],
   "requires": {
-    "mgu-diag-link": "1.4.0"
+    "mgu-diag-link": "1.4.1"
   },
   "signals": {
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {

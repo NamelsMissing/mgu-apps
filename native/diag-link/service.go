@@ -177,6 +177,8 @@ func (s *service) fail(code string) {
 	s.record(code)
 }
 
+func (s *service) enabled() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.status.Enabled }
+
 func (s *service) snapshot() status {
 	s.mu.Lock()
 	st := s.status
@@ -314,7 +316,7 @@ func (s *service) run(ctx context.Context) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var binding, vehKey string
-	var retryAfter, refreshAfter time.Time
+	var retryAfter, refreshAfter, vehRetryAfter time.Time
 	defer s.firewall.close()
 	defer s.stopListeners()
 	defer s.stopVehicleLink()
@@ -365,8 +367,8 @@ func (s *service) run(ctx context.Context) error {
 				}
 			}
 		}
-		if binding != "" && time.Now().After(refreshAfter) {
-			if e := s.firewall.refresh(); e != nil {
+		if (binding != "" || vehKey != "") && time.Now().After(refreshAfter) {
+			if e := s.firewall.refresh(); e != nil && binding != "" {
 				s.stopListeners()
 				binding = ""
 				retryAfter = time.Now().Add(5 * time.Second)
@@ -410,7 +412,19 @@ func (s *service) run(ctx context.Context) error {
 			if nvk != "" {
 				s.startVehicleLink(ctx, veh)
 				vehKey = nvk
+				vehRetryAfter = time.Now().Add(15 * time.Second)
 			}
+		} else if vehKey != "" && time.Now().After(vehRetryAfter) {
+			// An interface whose port or firewall rule did not open the first time
+			// (e.g. it came up late) is retried without waiting for the set to change.
+			s.mu.Lock()
+			missing := len(s.vehicleLinkAddrs) < len(veh)
+			s.mu.Unlock()
+			if missing {
+				s.stopVehicleLink()
+				s.startVehicleLink(ctx, veh)
+			}
+			vehRetryAfter = time.Now().Add(15 * time.Second)
 		}
 		select {
 		case <-ctx.Done():

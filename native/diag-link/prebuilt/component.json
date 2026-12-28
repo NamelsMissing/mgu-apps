@@ -1,7 +1,7 @@
 {
   "id": "mgu-diag-link",
   "kind": "tool",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "title": "Diag Link service",
   "description": "Diagnostic access over the car hotspot for MotorScope, BM3 and BimmerLink (experimental), with the service history interface for MotorScope over the hotspot or an OBD adapter.",
   "mguHmi": [
@@ -16,7 +16,7 @@
     {
       "path": "diag-link",
       "mode": "0755",
-      "sha256": "528a60a5a995c1cb0a2a4699ed2696e9cafb6c57c47d3d542891f2cafa817263"
+      "sha256": "810a42f579ca0cef93a8c78e8163cf536728e4830c88e79d80c0d89f64dfbf9a"
     },
     {
       "path": "LICENSE",
@@ -47,6 +47,6 @@
   "recmgr": [
     "mgu-diag-link"
   ],
-  "sourceSha256": "78d61a79b79d634c7871b5129579d048cc41463db68e1899afc94bb0da6a9b3a",
+  "sourceSha256": "96983f4f161ce8601af59ec28bc39d2d2c4f0a71e7fcbd7443c54d9b08177f53",
   "keepRunning": true
 }
