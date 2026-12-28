@@ -13,7 +13,7 @@ import (
 	"syscall"
 )
 
-const version = "1.4.2"
+const version = "1.4.3"
 
 type config struct {
 	RequireHotspotAP   bool     `json:"requireHotspotAP"`

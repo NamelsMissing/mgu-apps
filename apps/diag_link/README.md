@@ -1,7 +1,7 @@
 # Diag Link
 
 Diag Link connects diagnostic apps to the car over its own Wi-Fi hotspot and
-hands the service history of the head unit to MotorScope. Version `1.4.2`
+hands the service history of the head unit to MotorScope. Version `1.4.3`
 includes the ID7 control app and the Store-managed `mgu-diag-link` service.
 
 It replaces OBD Bridge and keeps all of its functions.
@@ -26,8 +26,9 @@ the history. The connection is not encrypted.
 The [service documentation](../../native/diag-link/README.md#motorscope-interface-v1)
 describes the interface.
 
-**Tested so far:** simulated head unit and automated tests. The service history
-path, the OBD reach and version 1.4.2 have not been tested in a car yet.
+**Tested so far:** simulated head unit and automated tests. In a car, 1.4.2 read
+the service history of the head unit. Handing it to MotorScope, the OBD reach and
+version 1.4.3 have not been tested in a car yet.
 
 ## Diagnostic apps
 
@@ -67,8 +68,8 @@ numbers, and raw diagnostic payloads.
 1. Install or update Diag Link and its companion service in MGU Store.
    Park the vehicle and enable the car hotspot.
 2. The **Diag Link** app starts automatically with the iDrive (about
-   1-2 minutes after start-up). It must stay running; you do not have to open it. When the
-   app connects to the service, the service reads the VIN once over TASU.
+   1-2 minutes after start-up). It must stay running; you do not have to open it. As soon as the
+   app and the hotspot are both there, the service reads the VIN once over TASU.
    Wait until the status shows `Vehicle route: tasu vin verified` and
    `app link: yes`. If it does not, press **Check route**.
 3. Join the car's Wi-Fi hotspot on the phone. On iOS, grant BimmerLink Local
@@ -92,6 +93,14 @@ the bridge at the MGU's hotspot address (for example `172.16.222.97`). Reads
 work: identification, fault memory, live values and the ECU list. Coding,
 clearing faults and other writes stay blocked by the bridge; MotorScope shows
 them as blocked by Diag Link.
+
+### Changes in 1.4.3
+
+- The car is identified as soon as the hotspot is on, not only when a phone
+  searches. The VIN read takes about six seconds, too long for the first search,
+  so MotorScope reported that no gateway was found.
+- Searching again while the VIN is still being read works. The connection given up
+  before no longer blocks the new one.
 
 ### Changes in 1.4.2
 

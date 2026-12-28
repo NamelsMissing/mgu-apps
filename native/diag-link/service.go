@@ -98,6 +98,7 @@ type service struct {
 	lastProbeFailure  time.Time
 	probeFailure      error
 	client            net.Conn
+	nextClient        net.Conn // newest connection waiting in takeOver
 	cancelListeners   context.CancelFunc
 	resolve           func(context.Context) (gateway, error)
 	open              func(context.Context, gateway) (vehicle, error)
@@ -596,9 +597,16 @@ func (s *service) startListeners(parent context.Context, h link) error {
 	}
 	if s.tasuAllowed() {
 		go func() {
-			_, e := s.ensureTASU(ctx)
-			if e != nil && ctx.Err() == nil {
-				s.record("tasu_helper_unavailable")
+			if _, e := s.ensureTASU(ctx); e != nil {
+				if ctx.Err() == nil {
+					s.record("tasu_helper_unavailable")
+				}
+				return
+			}
+			// The app may have connected before the hotspot came up. Without the
+			// app this waits for it (attachRelay).
+			if s.currentRelay() != nil {
+				s.warmRoute(ctx, false)
 			}
 		}()
 	}
@@ -654,9 +662,9 @@ func (s *service) serveDiscovery(ctx context.Context, pc net.PacketConn, network
 			reply(g, addr)
 			continue
 		}
-		// Only a client-triggered request reaches the vehicle. No discovery
-		// polling. The route check runs beside this loop, so later datagrams
-		// (clients retry every second or two) are still read and answered.
+		// Until warmRoute has the identity, a request reads it from the vehicle.
+		// No discovery polling. The route check runs beside this loop, so later
+		// datagrams (clients retry every second or two) are still answered.
 		s.mu.Lock()
 		start := !s.discoveryProbing
 		s.discoveryProbing = true
@@ -710,6 +718,7 @@ func (s *service) serveTCP(ctx context.Context, ln net.Listener, network *net.IP
 			// this after an unanswered request; clients also reconnect after
 			// a lost Wi-Fi frame). Its previous connection is stale: end it
 			// and hand over instead of refusing the device that owns the bridge.
+			s.nextClient = c // only the newest connection is wanted
 			s.mu.Unlock()
 			go s.takeOver(ctx, old, c)
 			continue
@@ -732,14 +741,17 @@ func (s *service) acceptLocked(c net.Conn) {
 	s.status.State = "connecting_vehicle"
 }
 
-const takeOverWait = 3 * time.Second
+// The old connection may still be waiting for the VIN read (about six seconds in
+// the car); it lets go only after that.
+const takeOverWait = 15 * time.Second
 
 func (s *service) takeOver(ctx context.Context, old, c net.Conn) {
 	old.Close()
 	deadline := time.Now().Add(takeOverWait)
 	for {
 		s.mu.Lock()
-		if s.client == nil && s.status.Enabled && ctx.Err() == nil {
+		if s.nextClient == c && s.client == nil && s.status.Enabled && ctx.Err() == nil {
+			s.nextClient = nil
 			s.status.TCPReplaced++
 			s.acceptLocked(c)
 			s.mu.Unlock()
@@ -747,7 +759,7 @@ func (s *service) takeOver(ctx context.Context, old, c net.Conn) {
 			go s.handleClient(ctx, c)
 			return
 		}
-		if s.client != old || !s.status.Enabled || ctx.Err() != nil || !time.Now().Before(deadline) {
+		if s.nextClient != c || (s.client != old && s.client != nil) || !s.status.Enabled || ctx.Err() != nil || !time.Now().Before(deadline) {
 			s.status.TCPRejected++
 			s.mu.Unlock()
 			c.Close()

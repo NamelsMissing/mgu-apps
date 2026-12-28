@@ -204,16 +204,26 @@ func (s *service) attachRelay(ctx context.Context, c net.Conn) {
 	// Replace a helper-backed or stale session so the next request uses the app.
 	s.closeTASU()
 	if listening && s.tasuAllowed() {
-		// Opening the app is an explicit user action. Resolve the vehicle
-		// identity once now, so phone discovery is answered immediately.
-		go func() {
-			warm, cancel := context.WithTimeout(ctx, 95*time.Second)
-			defer cancel()
-			if _, e := s.probe(warm, true); e == nil {
-				s.record("route_ready_for_clients")
-			}
-		}()
+		go s.warmRoute(ctx, true)
 	}
+}
+
+// warmRoute reads the vehicle identity once, as soon as both the app and the
+// hotspot are there, whichever comes last. The read takes about six seconds in
+// the car; a phone searching meanwhile has given up before it is answered.
+func (s *service) warmRoute(parent context.Context, fresh bool) {
+	ctx, cancel := context.WithTimeout(parent, 95*time.Second)
+	defer cancel()
+	_, e := s.probe(ctx, fresh)
+	if e == nil {
+		s.record("route_ready_for_clients")
+		return
+	}
+	// Nobody asked for this read. Its failure (ignition off) must not make the
+	// first real search wait for the cooldown.
+	s.mu.Lock()
+	s.lastProbeFailure = time.Time{}
+	s.mu.Unlock()
 }
 
 func (s *service) startTASURelay(ctx context.Context) error {

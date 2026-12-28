@@ -7,7 +7,8 @@ MotorScope interface is also offered on the vehicle interfaces, so it works thro
 an OBD adapter as well. The committed
 Linux amd64 binary is built from this directory with the Go standard library.
 
-Version `1.4.2` adds the MotorScope interface on the vehicle interfaces (OBD).
+Version `1.4.3` reads the VIN as soon as both the app and the hotspot are there.
+`1.4.0` added the MotorScope interface on the vehicle interfaces (OBD).
 `1.3.0` was the service `mgu-obd-adapter` 1.2.3 of OBD Bridge, renamed, with the
 MotorScope interface added. Version numbers below 1.3.0 refer to that service.
 
@@ -27,7 +28,7 @@ cannot use it.
 `GET /diaglink/v1/info` tells what answers here. It contains no VIN:
 
 ```json
-{"service":"diag-link","api":1,"version":"1.4.2","platform":"MGU",
+{"service":"diag-link","api":1,"version":"1.4.3","platform":"MGU",
  "features":["diagnostics","service-history"],
  "diagnostics":{"protocol":"HSFZ","port":6801,"discoveryPort":6811,"readOnly":true,"clientConnected":false},
  "vehicleLink":["172.16.74.1:18780"],
@@ -222,8 +223,8 @@ records `tasu_app_connected` / `tasu_app_disconnected`, and status reports
 `appRelay` and `tasuRoute` (`app` or `helper`). The helper is used only when
 the app is not connected.
 
-When the app connects while the hotspot is listening and no client is active,
-the service resolves the vehicle identity once. A validated TASU identity is
+As soon as both the app and the hotspot are there, whichever comes last, and no
+client is active, the service resolves the vehicle identity once. A validated TASU identity is
 cached until the hotspot binding, the app relay or the TASU transport ends.
 A real ENET gateway is still re-discovered after 30 seconds.
 

@@ -23,7 +23,7 @@ func (e vinNegativeReply) Unwrap() error { return errVINRefused }
 func (s *service) tasuAllowed() bool { return s.config.TASUFallback || s.config.ExperimentalTASU }
 
 // Availability subscriptions are idle; no diagnostic request or lease is sent
-// while warming the helper. A diagnostic client must trigger the VIN read.
+// while warming the helper. warmRoute or a client triggers the VIN read.
 func (s *service) ensureTASU(ctx context.Context) (vehicle, error) {
 	s.tasuMu.Lock()
 	defer s.tasuMu.Unlock()
