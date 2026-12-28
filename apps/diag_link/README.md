@@ -1,7 +1,7 @@
 # Diag Link
 
 Diag Link connects diagnostic apps to the car over its own Wi-Fi hotspot and
-hands the service history of the head unit to MotorScope. Version `1.3.0`
+hands the service history of the head unit to MotorScope. Version `1.4.0`
 includes the ID7 control app and the Store-managed `mgu-diag-link` service.
 
 It replaces OBD Bridge and keeps all of its functions.
@@ -19,14 +19,15 @@ have to open it. The page line `MotorScope: ...` shows the address, how many
 entries were read and when they were last sent. **Read service history** reads
 them again.
 
-The interface is read-only, reachable only from the car hotspot and answers only
-for the VIN of this car. Protection is the hotspot password: whoever is in your
-hotspot and knows the VIN can read the history. The connection is not encrypted.
+The interface is read-only, reachable from the car hotspot or an OBD adapter, and
+answers only for the VIN of this car. Protection is physical reach: the hotspot
+password, or access to the OBD port. Whoever has that and knows the VIN can read
+the history. The connection is not encrypted.
 The [service documentation](../../native/diag-link/README.md#motorscope-interface-v1)
 describes the interface.
 
 **Tested so far:** simulated head unit and automated tests. The service history
-path and version 1.3.0 have not been tested in a car yet.
+path, the OBD reach and version 1.4.0 have not been tested in a car yet.
 
 ## Diagnostic apps
 
@@ -91,6 +92,13 @@ the bridge at the MGU's hotspot address (for example `172.16.222.97`). Reads
 work: identification, fault memory, live values and the ECU list. Coding,
 clearing faults and other writes stay blocked by the bridge; MotorScope shows
 them as blocked by Diag Link.
+
+### Changes in 1.4.0
+
+- The MotorScope interface is now also offered on the vehicle interfaces, so the
+  service history can be fetched over an OBD adapter, not only the hotspot. It
+  stays read-only and VIN-bound. Whether the car passes the connection through
+  to the head unit still needs a test in the car.
 
 ### Changes in 1.3.0
 

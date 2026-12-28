@@ -2,11 +2,14 @@
 
 The `mgu-diag-link` service is the native companion of the Diag Link app. It
 provides ENET discovery on UDP 6811, diagnostic transport on TCP 6801 and the
-MotorScope interface on TCP 18780, all only over the car hotspot. The committed
+MotorScope interface on TCP 18780. Diagnostics run over the car hotspot; the
+MotorScope interface is also offered on the vehicle interfaces, so it works through
+an OBD adapter as well. The committed
 Linux amd64 binary is built from this directory with the Go standard library.
 
-Version `1.3.0` is the renamed service `mgu-obd-adapter` 1.2.3 of OBD Bridge with
-the MotorScope interface added. Version numbers below 1.3.0 refer to that service.
+Version `1.4.0` adds the MotorScope interface on the vehicle interfaces (OBD).
+`1.3.0` was the service `mgu-obd-adapter` 1.2.3 of OBD Bridge, renamed, with the
+MotorScope interface added. Version numbers below 1.3.0 refer to that service.
 
 Version `1.1.3` added support for the observed bootmod3 (BM3) sequence and adds HSFZ
 keepalive handling for experimental BimmerLink use in ENET Wi-Fi mode. The
@@ -16,18 +19,23 @@ sending them to the TASU provider.
 
 ## MotorScope interface v1
 
-Plain HTTP/1.1 with JSON on the hotspot address, port `linkPort` (default 18780,
-0 switches it off). Requests with an `Origin` header are refused, so web pages
+Plain HTTP/1.1 with JSON on the hotspot address and, unless `vehicleLink` is off,
+the vehicle-interface addresses too (for OBD); port `linkPort` (default 18780, 0
+switches it off). Requests with an `Origin` header are refused, so web pages
 cannot use it.
 
 `GET /diaglink/v1/info` tells what answers here. It contains no VIN:
 
 ```json
-{"service":"diag-link","api":1,"version":"1.3.0","platform":"MGU",
+{"service":"diag-link","api":1,"version":"1.4.0","platform":"MGU",
  "features":["diagnostics","service-history"],
  "diagnostics":{"protocol":"HSFZ","port":6801,"discoveryPort":6811,"readOnly":true,"clientConnected":false},
+ "vehicleLink":["172.16.74.1:18780"],
  "appConnected":true,"history":{"state":"ok","readAt":"2026-01-02T13:05:00Z","count":12}}
 ```
+
+`vehicleLink` lists the vehicle-interface addresses the interface also listens on
+for OBD; it is empty when that is off or no vehicle interface is up.
 
 `POST /diaglink/v1/service-history` with `Content-Type: application/json` and
 `{"vin":"<17 characters>","refresh":true}` starts a new reading. The client then

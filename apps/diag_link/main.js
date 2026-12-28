@@ -6,7 +6,7 @@ const { request } = require('./client');
 const tasuRelay = require('./tasu-relay');
 const serviceHistory = require('./service-history');
 // Must equal app.json requires['mgu-diag-link'] (checked by tests).
-const SERVICE_VERSION = '1.3.0';
+const SERVICE_VERSION = '1.4.0';
 
 function readEvidence(value) { return value === 'positive_reply' ? 'live' : value === 'requested' ? 'requested' : 'unverified'; }
 const names = {

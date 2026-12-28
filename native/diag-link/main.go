@@ -13,7 +13,7 @@ import (
 	"syscall"
 )
 
-const version = "1.3.0"
+const version = "1.4.0"
 
 type config struct {
 	RequireHotspotAP   bool     `json:"requireHotspotAP"`
@@ -22,7 +22,8 @@ type config struct {
 	TCPPort            int      `json:"tcpPort"`
 	DiscoveryPort      int      `json:"discoveryPort"`
 	GatewayPort        int      `json:"gatewayPort"`
-	LinkPort           int      `json:"linkPort"` // MotorScope interface, 0 = off
+	LinkPort           int      `json:"linkPort"`    // MotorScope interface, 0 = off
+	VehicleLink        bool     `json:"vehicleLink"` // MotorScope interface also on the vehicle interfaces (OBD)
 	DiscoveryTimeoutMS int      `json:"discoveryTimeoutMs"`
 	IdleTimeoutSeconds int      `json:"idleTimeoutSeconds"`
 	ExperimentalTASU   bool     `json:"experimentalTasu"`
@@ -34,7 +35,7 @@ type config struct {
 }
 
 func defaults() config {
-	return config{RequireHotspotAP: true, HotspotInterface: "wlan_bridge", VehicleInterfaces: []string{"socnet0", "vlan73"}, TCPPort: 6801, DiscoveryPort: 6811, GatewayPort: 6801, LinkPort: 18780, DiscoveryTimeoutMS: 800, IdleTimeoutSeconds: 60, TASUFallback: true, OAPDirectory: "/var/opt/public/oap", ControlSocket: "/run/mgu-diag-link/control.sock", StateFile: "/var/opt/mgu-diag-link/settings.json", AppGID: 12202}
+	return config{RequireHotspotAP: true, HotspotInterface: "wlan_bridge", VehicleInterfaces: []string{"socnet0", "vlan73"}, TCPPort: 6801, DiscoveryPort: 6811, GatewayPort: 6801, LinkPort: 18780, VehicleLink: true, DiscoveryTimeoutMS: 800, IdleTimeoutSeconds: 60, TASUFallback: true, OAPDirectory: "/var/opt/public/oap", ControlSocket: "/run/mgu-diag-link/control.sock", StateFile: "/var/opt/mgu-diag-link/settings.json", AppGID: 12202}
 }
 func itoa(i int) string { return strconv.Itoa(i) }
 

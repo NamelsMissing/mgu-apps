@@ -13,7 +13,7 @@ import (
 )
 
 // Diag Link interface v1 for MotorScope: plain HTTP/1.1 with JSON on the car
-// hotspot address, default port 18780. It is read-only and separate from the
+// hotspot and, for an OBD adapter, the vehicle-interface address; port 18780. It is read-only and separate from the
 // diagnostic ports; a request here never sends anything to the vehicle except
 // the VIN read this service already uses to identify the car.
 //
@@ -21,9 +21,11 @@ import (
 //   POST /diaglink/v1/service-history  {"vin":"...","refresh":true|false}
 //
 // The VIN in the request ties the answer to the car MotorScope is connected
-// to. It is no secret inside the hotspot (vehicle identification reports it),
-// so access control is the hotspot itself: bound to its interface, only its
-// subnet, one tagged firewall rule. Pages in a browser are refused.
+// to. The VIN is no secret on the car's own networks (vehicle identification
+// reports it), so access control is physical reach: each listener is bound to
+// one interface and answers only that interface's subnet, with one tagged
+// firewall rule each - the hotspot, and (for OBD) the vehicle interfaces.
+// Pages in a browser are refused.
 
 const (
 	linkAPI            = 1
@@ -41,10 +43,11 @@ type linkHistoryInfo struct {
 }
 
 type linkStatus struct {
-	Address  string          `json:"address"`
-	History  linkHistoryInfo `json:"history"`
-	LastSync string          `json:"lastSync,omitempty"`
-	Syncs    uint64          `json:"syncs"`
+	Address          string          `json:"address"`
+	History          linkHistoryInfo `json:"history"`
+	LastSync         string          `json:"lastSync,omitempty"`
+	Syncs            uint64          `json:"syncs"`
+	VehicleAddresses []string        `json:"vehicleAddresses,omitempty"`
 }
 
 func stamp(t time.Time) string {
@@ -58,7 +61,7 @@ func (s *service) linkSnapshot() linkStatus {
 	h := s.history.snapshot()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return linkStatus{Address: s.linkAddress, LastSync: stamp(s.lastSync), Syncs: s.syncs,
+	return linkStatus{Address: s.linkAddress, LastSync: stamp(s.lastSync), Syncs: s.syncs, VehicleAddresses: append([]string(nil), s.vehicleLinkAddrs...),
 		History: linkHistoryInfo{State: h.State, ReadAt: stamp(h.ReadAt), Count: h.Count}}
 }
 
@@ -112,7 +115,7 @@ func (s *service) linkHandler(ctx context.Context) http.Handler {
 		st, link := s.snapshot(), s.linkSnapshot()
 		respond(w, 200, map[string]interface{}{"version": version, "platform": linkPlatform, "features": []string{"diagnostics", "service-history"},
 			"diagnostics":  map[string]interface{}{"protocol": "HSFZ", "port": s.config.TCPPort, "discoveryPort": s.config.DiscoveryPort, "readOnly": true, "clientConnected": st.Client},
-			"appConnected": st.AppRelay, "history": link.History})
+			"appConnected": st.AppRelay, "history": link.History, "vehicleLink": link.VehicleAddresses})
 	})
 	mux.HandleFunc(linkHistoryPath, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
