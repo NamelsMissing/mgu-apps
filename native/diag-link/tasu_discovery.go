@@ -294,6 +294,11 @@ func (s *service) discoverTASU(ctx context.Context) (_ gateway, resultErr error)
 		s.mu.Unlock()
 		return gateway{}, failure
 	}
+	// Kept before asking for the MAC: that one only completes the ENET
+	// identification for clients in the hotspot, the VIN is valid without it.
+	s.mu.Lock()
+	s.vin = vin
+	s.mu.Unlock()
 	mac, e := s.hotspotMAC()
 	if e != nil {
 		return gateway{}, e

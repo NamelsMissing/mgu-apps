@@ -61,7 +61,11 @@ func (s *service) linkSnapshot() linkStatus {
 	h := s.history.snapshot()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return linkStatus{Address: s.linkAddress, LastSync: stamp(s.lastSync), Syncs: s.syncs, VehicleAddresses: append([]string(nil), s.vehicleLinkAddrs...),
+	var vehicle []string
+	for _, v := range s.vehicleLinks {
+		vehicle = append(vehicle, v.addr)
+	}
+	return linkStatus{Address: s.linkAddress, LastSync: stamp(s.lastSync), Syncs: s.syncs, VehicleAddresses: vehicle,
 		History: linkHistoryInfo{State: h.State, ReadAt: stamp(h.ReadAt), Count: h.Count}}
 }
 
@@ -197,6 +201,7 @@ type hotspotListener struct {
 	net.Listener
 	network *net.IPNet
 	slots   chan struct{}
+	refused func() // a device outside the network was turned away
 }
 
 type hotspotConn struct {
@@ -214,6 +219,9 @@ func (l hotspotListener) Accept() (net.Conn, error) {
 		}
 		if !peerInNetwork(c.RemoteAddr(), l.network) {
 			c.Close()
+			if l.refused != nil {
+				l.refused()
+			}
 			continue
 		}
 		select {
@@ -229,5 +237,14 @@ func (s *service) serveLink(ctx context.Context, ln net.Listener, network *net.I
 	server := &http.Server{Handler: s.linkHandler(ctx), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096}
 	go func() { <-ctx.Done(); server.Close() }()
-	server.Serve(hotspotListener{ln, network, make(chan struct{}, maxLinkConnections)})
+	// Otherwise it looks like a dead line from outside. Accept runs in one
+	// goroutine, so the time needs no lock; once a minute keeps the log usable.
+	var last time.Time
+	refused := func() {
+		if time.Since(last) > time.Minute {
+			last = time.Now()
+			s.record("motorscope_peer_refused")
+		}
+	}
+	server.Serve(hotspotListener{ln, network, make(chan struct{}, maxLinkConnections), refused})
 }

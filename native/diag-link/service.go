@@ -87,38 +87,37 @@ type status struct {
 }
 
 type service struct {
-	mu                  sync.Mutex
-	probeGate           chan struct{}
-	config              config
-	status              status
-	operations          []diagnosticOperation
-	events              []event
-	current             gateway
-	gatewayAt           time.Time
-	lastProbeFailure    time.Time
-	probeFailure        error
-	client              net.Conn
-	cancelListeners     context.CancelFunc
-	resolve             func(context.Context) (gateway, error)
-	open                func(context.Context, gateway) (vehicle, error)
-	firewall            *firewall
-	tasuMu              sync.Mutex
-	tasu                vehicle
-	appRelay            *tasuRelay
-	discoveryProbing    bool
-	newTASU             func(context.Context) (vehicle, error)
-	hotspotMAC          func() (net.HardwareAddr, error)
-	tasuContext         context.Context
-	vinAttemptTimeout   time.Duration
-	history             *historyStore
-	vin                 string // read from the car, for the MotorScope interface
-	identifying         bool
-	linkAddress         string
-	lastSync            time.Time
-	syncs               uint64
-	vehicleLinkCancel   context.CancelFunc
-	vehicleLinkAddrs    []string
-	vehicleLinkReleases []func()
+	mu                sync.Mutex
+	probeGate         chan struct{}
+	config            config
+	status            status
+	operations        []diagnosticOperation
+	events            []event
+	current           gateway
+	gatewayAt         time.Time
+	lastProbeFailure  time.Time
+	probeFailure      error
+	client            net.Conn
+	cancelListeners   context.CancelFunc
+	resolve           func(context.Context) (gateway, error)
+	open              func(context.Context, gateway) (vehicle, error)
+	firewall          *firewall
+	tasuMu            sync.Mutex
+	tasu              vehicle
+	appRelay          *tasuRelay
+	discoveryProbing  bool
+	newTASU           func(context.Context) (vehicle, error)
+	hotspotMAC        func() (net.HardwareAddr, error)
+	tasuContext       context.Context
+	vinAttemptTimeout time.Duration
+	history           *historyStore
+	vin               string // read from the car, for the MotorScope interface
+	identifying       bool
+	linkAddress       string
+	lastSync          time.Time
+	syncs             uint64
+	vehicleLinks      []vehicleListener
+	vehicleRetry      map[string]time.Time // only used by run
 }
 
 type event struct {
@@ -315,11 +314,12 @@ func (s *service) probeLocked(ctx context.Context, fresh bool) (gateway, error) 
 func (s *service) run(ctx context.Context) error {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	var binding, vehKey string
-	var retryAfter, refreshAfter, vehRetryAfter time.Time
+	var binding string
+	var retryAfter, refreshAfter time.Time
+	refreshFailed := false
 	defer s.firewall.close()
 	defer s.stopListeners()
-	defer s.stopVehicleLink()
+	defer s.syncVehicleLink(ctx, nil)
 	for {
 		st := s.snapshot()
 		available := links([]string{s.config.HotspotInterface})
@@ -367,8 +367,13 @@ func (s *service) run(ctx context.Context) error {
 				}
 			}
 		}
-		if (binding != "" || vehKey != "") && time.Now().After(refreshAfter) {
-			if e := s.firewall.refresh(); e != nil && binding != "" {
+		if (binding != "" || len(st.Link.VehicleAddresses) > 0) && time.Now().After(refreshAfter) {
+			e := s.firewall.refresh()
+			if e != nil && binding == "" && !refreshFailed {
+				s.record("vehicle_link_firewall_unavailable")
+			}
+			refreshFailed = e != nil
+			if e != nil && binding != "" {
 				s.stopListeners()
 				binding = ""
 				retryAfter = time.Now().Add(5 * time.Second)
@@ -399,33 +404,11 @@ func (s *service) run(ctx context.Context) error {
 		}
 		// The MotorScope interface on the vehicle interfaces (OBD), independent
 		// of the hotspot: a plugged-in adapter has no hotspot. Best-effort.
-		veh := links(s.config.VehicleInterfaces)
-		nvk := ""
-		if st.Enabled && s.config.VehicleLink && s.config.LinkPort > 0 {
-			for _, l := range veh {
-				nvk += l.Name + "/" + l.IP.String() + "/" + itoa(l.Index) + ";"
-			}
+		var veh []link
+		if st.Enabled {
+			veh = links(s.config.VehicleInterfaces)
 		}
-		if nvk != vehKey {
-			s.stopVehicleLink()
-			vehKey = ""
-			if nvk != "" {
-				s.startVehicleLink(ctx, veh)
-				vehKey = nvk
-				vehRetryAfter = time.Now().Add(15 * time.Second)
-			}
-		} else if vehKey != "" && time.Now().After(vehRetryAfter) {
-			// An interface whose port or firewall rule did not open the first time
-			// (e.g. it came up late) is retried without waiting for the set to change.
-			s.mu.Lock()
-			missing := len(s.vehicleLinkAddrs) < len(veh)
-			s.mu.Unlock()
-			if missing {
-				s.stopVehicleLink()
-				s.startVehicleLink(ctx, veh)
-			}
-			vehRetryAfter = time.Now().Add(15 * time.Second)
-		}
+		s.syncVehicleLink(ctx, veh)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -446,6 +429,9 @@ func (s *service) stopListeners() {
 	s.probeFailure = nil
 	s.current = gateway{}
 	s.status.Backend = "unverified"
+	// Its context ends here. Left in place, no TASU session could be opened any
+	// more and the car stayed unidentified over the OBD adapter.
+	s.tasuContext = nil
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -461,63 +447,96 @@ func (s *service) stopListeners() {
 	}
 }
 
-// startVehicleLink opens the MotorScope interface (read-only, VIN-bound) on
-// the vehicle interfaces as well, so the service history is reachable over an
-// OBD/ENET adapter and not only over the hotspot. Additive and best-effort:
-// the diagnostic relay is untouched, and a port or firewall rule that cannot
-// be opened is skipped, not fatal. Each listener is fenced to its own subnet.
-func (s *service) startVehicleLink(parent context.Context, routes []link) {
+// vehicleListener is the MotorScope interface on one vehicle interface.
+type vehicleListener struct {
+	key, addr string
+	stop      func()
+}
+
+const vehicleLinkRetry = 15 * time.Second
+
+// syncVehicleLink offers the MotorScope interface (read-only, VIN-bound) on
+// exactly these vehicle interfaces, so the service history is reachable over an
+// OBD/ENET adapter and not only over the hotspot. Additive and best-effort: the
+// diagnostic relay is untouched, and an interface whose port or firewall rule
+// does not open is tried again later without disturbing the others. Each
+// listener is fenced to its own subnet.
+func (s *service) syncVehicleLink(ctx context.Context, routes []link) {
 	if s.config.LinkPort <= 0 || !s.config.VehicleLink {
-		return
+		routes = nil
 	}
-	ctx, cancel := context.WithCancel(parent)
-	var addrs []string
-	var releases []func()
+	wanted := map[string]bool{}
 	for _, l := range routes {
-		lc := net.ListenConfig{Control: socketControl(l.Name)}
-		ln, e := lc.Listen(ctx, "tcp4", net.JoinHostPort(l.IP.String(), itoa(s.config.LinkPort)))
-		if e != nil {
-			s.record("vehicle_link_port_unavailable")
+		wanted[vehicleLinkKey(l)] = true
+	}
+	open := map[string]bool{}
+	var keep, gone []vehicleListener
+	s.mu.Lock()
+	for _, v := range s.vehicleLinks {
+		if wanted[v.key] {
+			keep = append(keep, v)
+			open[v.key] = true
+		} else {
+			gone = append(gone, v)
+		}
+	}
+	s.vehicleLinks = keep
+	s.mu.Unlock()
+	for _, v := range gone {
+		v.stop()
+	}
+	for key := range s.vehicleRetry {
+		if !wanted[key] {
+			delete(s.vehicleRetry, key)
+		}
+	}
+	for _, l := range routes {
+		key := vehicleLinkKey(l)
+		retry, failed := s.vehicleRetry[key]
+		if open[key] || time.Now().Before(retry) {
 			continue
 		}
-		if s.firewall != nil {
-			release, e := s.firewall.acquire([]firewallRule{hotspotTCPRule(l, s.config.LinkPort)})
-			if e != nil {
-				ln.Close()
-				s.record("vehicle_link_firewall_unavailable")
-				continue
+		v, problem := s.openVehicleLink(ctx, l)
+		if problem != "" {
+			if !failed { // the log is short, so say it once
+				s.record(problem)
 			}
-			releases = append(releases, release)
+			if s.vehicleRetry == nil {
+				s.vehicleRetry = map[string]time.Time{}
+			}
+			s.vehicleRetry[key] = time.Now().Add(vehicleLinkRetry)
+			continue
 		}
-		addrs = append(addrs, ln.Addr().String())
-		go s.serveLink(ctx, ln, l.Network)
-	}
-	s.mu.Lock()
-	s.vehicleLinkCancel = cancel
-	s.vehicleLinkAddrs = addrs
-	s.vehicleLinkReleases = releases
-	s.mu.Unlock()
-	if len(addrs) > 0 {
+		delete(s.vehicleRetry, key)
+		open[key] = true
+		s.mu.Lock()
+		s.vehicleLinks = append(s.vehicleLinks, v)
+		s.mu.Unlock()
 		s.record("vehicle_link_listening")
-	} else {
-		cancel()
 	}
 }
 
-func (s *service) stopVehicleLink() {
-	s.mu.Lock()
-	cancel := s.vehicleLinkCancel
-	releases := s.vehicleLinkReleases
-	s.vehicleLinkCancel = nil
-	s.vehicleLinkReleases = nil
-	s.vehicleLinkAddrs = nil
-	s.mu.Unlock()
-	if cancel != nil {
+func vehicleLinkKey(l link) string { return l.Name + "/" + l.IP.String() + "/" + itoa(l.Index) }
+
+func (s *service) openVehicleLink(parent context.Context, l link) (vehicleListener, string) {
+	ctx, cancel := context.WithCancel(parent)
+	lc := net.ListenConfig{Control: socketControl(l.Name)}
+	ln, e := lc.Listen(ctx, "tcp4", net.JoinHostPort(l.IP.String(), itoa(s.config.LinkPort)))
+	if e != nil {
 		cancel()
+		return vehicleListener{}, "vehicle_link_port_unavailable"
 	}
-	for _, r := range releases {
-		r()
+	release := func() {}
+	if s.firewall != nil {
+		release, e = s.firewall.acquire([]firewallRule{hotspotTCPRule(l, s.config.LinkPort)})
+		if e != nil {
+			ln.Close()
+			cancel()
+			return vehicleListener{}, "vehicle_link_firewall_unavailable"
+		}
 	}
+	go s.serveLink(ctx, ln, l.Network)
+	return vehicleListener{vehicleLinkKey(l), ln.Addr().String(), func() { cancel(); ln.Close(); release() }}, ""
 }
 
 func (s *service) startListeners(parent context.Context, h link) error {

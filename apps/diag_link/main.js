@@ -6,7 +6,7 @@ const { request } = require('./client');
 const tasuRelay = require('./tasu-relay');
 const serviceHistory = require('./service-history');
 // Must equal app.json requires['mgu-diag-link'] (checked by tests).
-const SERVICE_VERSION = '1.4.1';
+const SERVICE_VERSION = '1.4.2';
 
 function readEvidence(value) { return value === 'positive_reply' ? 'live' : value === 'requested' ? 'requested' : 'unverified'; }
 const names = {
@@ -18,6 +18,9 @@ const errors = {
     hotspot_firewall_failed: 'Car firewall access failed', vehicle_firewall_failed: 'Vehicle diagnostic firewall access failed',
     hotspot_bind_failed: 'Diagnostic port could not open or is already in use', gateway_unreachable_or_ambiguous: 'No unique vehicle diagnostic gateway answered',
     gateway_and_tasu_unavailable: 'Neither the ENET gateway nor a TASU VIN read answered',
+    motorscope_peer_refused: 'MotorScope refused: device is in a different network than the head unit',
+    vehicle_link_listening: 'OBD: interface for MotorScope open', vehicle_link_port_unavailable: 'OBD: port for MotorScope could not open',
+    vehicle_link_firewall_unavailable: 'OBD: car firewall access failed',
     hotspot_ap_mode_unavailable: 'Hotspot interface is not ready', vehicle_transport_unavailable: 'Vehicle diagnostic connection unavailable',
 };
 const tasuErrors = {
@@ -121,7 +124,7 @@ mgu.run({ async start(ctx) {
     ctx.loop('MAIN', 1, async () => {
         const end = endOfPage();
         const lines = showLog ? ['Diagnostic log (UTC)', ...entries.slice(Math.max(0, end - pageSize), end).map(entry => {
-            const level = /failed|error/.test(entry.code) ? 'ERROR' : /unavailable|malformed|closed/.test(entry.code) ? 'WARN' : 'INFO';
+            const level = /failed|error/.test(entry.code) ? 'ERROR' : /unavailable|malformed|closed|refused/.test(entry.code) ? 'WARN' : 'INFO';
             return entry.time.slice(0, 19).replace('T', ' ') + '  ' + level + '  ' + (errors[entry.code] || entry.code.replace(/_/g, ' '));
         })] : state ? [
             state.version && state.version !== SERVICE_VERSION ? 'Service ' + state.version + ' is outdated - restart the car or reinstall the Diag Link service' : names[state.state] || state.state,
