@@ -26,6 +26,9 @@ const OBSERVE_MS = 5000;
 // While the car's speakers play: one status line in the log after 5 s and then every STATUS_MS (0.18.2), so
 // a log shows whether PCM reaches the helper, whether the helper plays it and at what level.
 const STATUS_MS = 20000;
+// Sound kept queued in front of the car's speakers (0.19.3; the helper's own 96 ms before): enough for a hold-up of
+// the app of 0.1 s and more, still short enough that a jump or a hit is heard with the picture.
+const CAR_TARGET_MS = 144;
 const HELPER = '/var/opt/mgu-gamestation-audio/current/mgu-gamestation-audio';
 const MAX_PENDING = RATE * 4 / 25;
 // Game sound for a paired phone (Settings > Game Audio Output > Paired phone only): 24 kHz stereo S16_LE
@@ -119,7 +122,7 @@ class AudioOutput {
         this.readDevice = opts.readDevice || (() => readDevice(dataDir));
         // The service (Store tool mgu-gamestation-audio 0.3.1) holds the SmartX group; without it the helper
         // runs as the app's own child (works only for endpoints the app's uid may open).
-        this.spawn = opts.spawn || ((command, args, o) => serviceUp() ? spawnService('play', args[0]) : spawn(command, args, o));
+        this.spawn = opts.spawn || ((command, args, o) => serviceUp() ? spawnService('play', args[0], undefined, {targetMs: CAR_TARGET_MS}) : spawn(command, args, o));
         this.command = opts.command || HELPER;
         this.probe = opts.probe || (device => serviceUp() ? probeService(device, undefined, PROBE_MS) :
             probeChild(spawn(this.command, ['--probe', device], {stdio: ['ignore', 'pipe', 'pipe']}), PROBE_MS));
@@ -295,7 +298,8 @@ class AudioOutput {
         return 'status: helper ' + (d.helperState || d.state) + ', game PCM ' + d.blocks + ' blocks at ' +
             Math.round(d.inputRate || 0) + ' Hz, sent ' + ms(d.queued) + ' ms, played ' + ms(d.written) + ' ms + ' +
             (d.silenceMs === null ? '?' : Math.round(d.silenceMs)) + ' ms silence, starved ' + (d.starved === null ? '?' : d.starved) +
-            ', underruns ' + d.underruns + ', dropped ' + d.overflows + '/' + d.droppedFrames + ', peak ' + peak +
+            ', underruns ' + d.underruns + ', dropped ' + d.overflows + '/' + d.droppedFrames +
+            (d.queueMs === null ? '' : ', reserve ' + Math.round(d.queueMs + d.deviceMs) + ' of ' + Math.round(d.latencyTargetMs || 0) + ' ms at ' + (d.ratePpm || 0) + ' ppm') + ', peak ' + peak +
             ' at volume ' + Math.round(this.volume * 100) + ' %';
     }
     runJob(work) {
@@ -505,4 +509,4 @@ class AudioOutput {
     }
 }
 
-module.exports = {AudioOutput, PcmConverter, readDevice, readFrontSource, halfRate, HELPER, PHONE_RATE, HOLD_MS, GAP_MS, BACKLOG_BYTES};
+module.exports = {AudioOutput, PcmConverter, readDevice, readFrontSource, halfRate, HELPER, PHONE_RATE, HOLD_MS, GAP_MS, BACKLOG_BYTES, CAR_TARGET_MS};

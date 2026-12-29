@@ -89,7 +89,7 @@ mgu.run({
         const listPage = {};
         let session = null, running = false, grabbed = false, lastInputgateAt = 0;
         let counts = library.counts(), countsAt = Date.now();
-        let fps = 0, fpsFrames = 0, fpsAt = Date.now(), lastBroadcast = 0, pacingLogAt = 0, pacingLogged = '';
+        let fps = 0, fpsFrames = 0, fpsAt = Date.now(), lastBroadcast = 0, pacingLogAt = 0, pacingLogged = '', loopAt = 0, loopMax = 0;
         let videoFps = 0, lastSubmitted = 0, lastDeferred = 0, videoBusyUntil = 0, lastGpu = null;
         let outputDue = 0, emulationTimer = null, videoBuffer = null;
         let direct = null, directSeq = 0, pictureRect = null, touch = {x: 0, y: 0, down: false};
@@ -976,6 +976,8 @@ mgu.run({
         ctx.loop('MAIN', 30, () => {
             if (exited) return;
             const now = Date.now();
+            if (loopAt && running) loopMax = Math.max(loopMax, now - loopAt);
+            loopAt = now;
             audio.service();
             server.poll();
             checkSafety();
@@ -1035,7 +1037,9 @@ mgu.run({
                 if (pacing && now - pacingLogAt >= 30000 && pacing !== pacingLogged) {
                     pacingLogAt = now;
                     pacingLogged = pacing;
-                    log.info('[GameStation] ' + fps + ' FPS, pacing: ' + pacing);
+                    log.info('[GameStation] ' + fps + ' FPS, pacing: ' + pacing + ', longest app loop ' + loopMax + ' ms, frame ' +
+                        session.average().toFixed(1) + ' ms avg / ' + session.maximum().toFixed(0) + ' ms max');
+                    loopMax = 0;
                 }
                 fpsAt = now;
                 cpu = process.cpuUsage();

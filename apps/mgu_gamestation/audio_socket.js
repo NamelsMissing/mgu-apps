@@ -13,7 +13,8 @@ function serviceUp(socketPath) {
     try { return fs.statSync(socketPath || SOCKET).isSocket(); } catch (_) { return false; }
 }
 
-function spawnService(cmd, device, socketPath) {
+/** extra: more of the request, e.g. {targetMs} (PCM Output 0.5.0; an older service ignores it). */
+function spawnService(cmd, device, socketPath, extra) {
     const child = new EventEmitter(), sock = net.connect(socketPath || SOCKET);
     let rest = '', code = null, closed = false;
     child.stdin = sock;
@@ -21,7 +22,7 @@ function spawnService(cmd, device, socketPath) {
     child.stderr = new PassThrough();
     child.kill = () => sock.destroy();
     child.awaitStats = true;        // PCM only after the helper reported the open device (the header is still queued)
-    sock.write(JSON.stringify({cmd, device}) + '\n');
+    sock.write(JSON.stringify(Object.assign({cmd, device}, extra)) + '\n');
     sock.on('data', d => {
         rest += d.toString('utf8');
         if (rest.length > 8192) rest = rest.slice(-4096);

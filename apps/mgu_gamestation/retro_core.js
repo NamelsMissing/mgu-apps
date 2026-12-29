@@ -16,8 +16,10 @@ const EXTRA = {nds: 8, n64: 16};
 const FULL = 0x7fff;
 // Pacing: a frame a whole period late runs without a picture (helper 0.6.1+: bit 31 of the first pad
 // word), so the emulation keeps the clock and the sound stays continuous; at most MAX_SKIP in a row.
-// Further than CATCH_UP periods behind (a stall, a pause) the clock starts again.
-const SKIP_VIDEO = 0x80000000, MAX_SKIP = 3, CATCH_UP = 6;
+// Further than CATCH_UP periods behind (a long stall, a pause) the clock starts again and the missed time is lost,
+// sound included. 0.19.3: 12 periods (0.2 s) instead of 6: after a hold-up of the app of 0.1 to 0.2 s the sound was
+// never made up for, so the reserve in front of the speakers stayed low and the next hold-up was heard as well.
+const SKIP_VIDEO = 0x80000000, MAX_SKIP = 3, CATCH_UP = 12;
 const INPUT = ['b', 'y', 'select', 'start', 'up', 'down', 'left', 'right', 'a', 'x', 'l', 'r'];
 
 function mask(pad, id) {

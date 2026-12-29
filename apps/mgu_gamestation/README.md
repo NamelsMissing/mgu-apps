@@ -6,6 +6,13 @@ GameStation runs retro games offline on BMW iDrive 7 with the MGU Node.js 8 OAP 
 
 Enable **Settings → Passenger play while moving (phone)** to let passengers continue playing on the centre display with a paired phone or a gamepad connected to that phone. The option defaults to off. While moving, the app temporarily switches iDrive gameplay to phone input and restores your controller setup once parked. The centre display and phone show the passenger-play status. Cluster and HUD mirroring, speaker and GPU tests, and manual save-state controls stay parked-only. A missing, invalid or stale speed signal pauses the game in either mode.
 
+## New in 0.19.3: fewer sound dropouts (issue #25)
+
+- **The game catches up after a hold-up of up to 0.2 s.** When the app was held up for more than about 0.1 s, the game clock started again and the missed sound was lost: a dropout, and the reserve in front of the speakers stayed low, so the next hold-up was heard as well. The game now runs the missed frames quickly (without a picture) and its sound stays complete.
+- **144 ms of sound in reserve** for the car speakers instead of 96 ms. The sound therefore follows a button press about 0.05 s later than before.
+- **More in the log**: the audio status line names the reserve and the rate correction; the pacing line names the longest app loop and the frame times.
+- Measured on a test chain with an emulated sound card, not yet in the car. What holds the app up in the car is still open.
+
 ## New in 0.19.2: DS games start, clear upload feedback
 
 - **Nintendo DS games start on the car again.** GameStation Retro Cores 0.7.0's DS core did not load (`symbol shm_open version GLIBC_2.2.5 not defined in file libc.so.6`). **Retro Cores 0.7.1** fixes the core, see [its README](../../native/gamestation-retro/README.md). GameStation 0.19.2 requires it.
