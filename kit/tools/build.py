@@ -317,6 +317,34 @@ def manifest_for(spec):
     return {'proxies': proxies, 'services': PLATFORM_SERVICES}
 
 
+UNIT_CATALOG = os.environ.get('MGU_SOMEIP_CATALOG', '/etc/oap/someip/someip-interfaces.json')
+
+def fit_to_unit(manifest, spec, catalog=None):
+    """Takes the fields of "_optional" interfaces that this unit's firmware does not have out of manifest (in place):
+    BMW's installer refuses the whole app for one unknown field (the Store only takes out whole interfaces the unit
+    lacks). An interface left without any of its fields and methods goes too. Returns ["interface.field", ...];
+    nothing without a catalog (a build off the car)."""
+    try:
+        with open(catalog or UNIT_CATALOG, encoding='utf-8') as f:
+            have = json.load(f)['interfaces']
+        gone = []
+        for iface, fields in spec.get('signals', {}).items():
+            entry, unit = manifest['proxies'].get(iface), have.get(iface)
+            if not (isinstance(fields, dict) and fields.get('_optional') and isinstance(entry, dict) and isinstance(unit, dict)):
+                continue
+            lost = [n for n in entry.get('attributes', {}) if n not in unit.get('fields', {})]
+            for name in lost:
+                del entry['attributes'][name]
+                gone.append(iface + '.' + name)
+            if lost and not entry['attributes']:
+                del entry['attributes']
+                if not entry.get('methods') and not entry.get('broadcasts'):
+                    del manifest['proxies'][iface]
+        return gone
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
 def make_icon(spec, out):
     src = os.path.join(APPS, spec['id'], 'icon.png')
     if os.path.exists(src):
@@ -385,6 +413,8 @@ def build(app_id, language='en'):
     os.makedirs(os.path.join(src, 'node_modules', 'oap-sdk'))
 
     manifest = manifest_for(json.loads(json.dumps(spec)))
+    for name in fit_to_unit(manifest, spec):
+        print('  not on this unit, left out: ' + name)
     xml, uidesc, strings, state_ids = build_ui(spec, language)
     unicode_resources(uidesc, strings, language)
     for lang, tbl in spec.get('strings', {}).items():

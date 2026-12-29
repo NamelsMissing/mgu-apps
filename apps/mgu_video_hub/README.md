@@ -1,7 +1,18 @@
-# MGU Video Hub 0.6.3 (experimental)
+# MGU Video Hub 0.7.0 (experimental)
 
 An independent BMW iDrive 7 / MGU video app in `NamelsMissing/mgu-apps`.
 UI language: English. It never writes to vehicle control units.
+
+## What changed in 0.7.0
+
+Issue #29. The MODE button, the stop on radio / USB and the seek on the HUD are patches by its reporter (DieterGoebel1), who tried them in his G31; they are adapted here, and **this version itself has not run in a car yet**.
+
+- **MODE pressed twice** (within 0.6 s, on the steering wheel) goes on with the last video where it was, also after the head unit was restarted. *Settings > MODE twice: go on with the last video*, **off by default**. Parked only. With *Also show video on* set to the HUD the picture goes there and the central display keeps what it shows; otherwise the car is asked to open Video Hub. The car sees the same presses, so its own source list opens as well. *Connection > MODE button* says what the last press did.
+- Video Hub's process now starts with the head unit (`mguAppStartType: autostart`), because the button has to be heard before the app was opened. Until then it only reads the speed and the steering wheel; nothing plays by itself.
+- **Playback stops when the driver picks the radio or USB** (not with *Audio output: Off*). The position is kept (`data/resume.json`: the library's key and the seconds, written every 30 s and when playback stops).
+- **Holding a track button seeks where the video plays:** with the picture on the HUD or the cluster only, and with the sound only in the background. Before, it needed the central display.
+- The cluster and the HUD get no frame any more from the moment the car moves (they were dropped at once before, too; this closes the gap until then).
+- A firmware that lacks one of the optional signals gets the app without it, instead of refusing the update (`kit/tools/build.py`).
 
 ## What changed in 0.6.3
 

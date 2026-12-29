@@ -98,6 +98,12 @@ class ScreenMirror {
         if (on) { this._connect(); this.idleSince = 0; }
         else { this.dropAll(reason || 'playback stopped'); this.last = null; this.atlas = null; }
     }
+    // Connect without reserving a layer or sending a frame before playback.
+    prepareHud() {
+        this._connect();
+        if (!this.active) this.idleSince = this.now();
+        return !!(this.ready && this.targets.hud);
+    }
     _connect() {
         if (this.cr) return;
         let cr;

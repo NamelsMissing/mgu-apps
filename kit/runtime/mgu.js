@@ -750,6 +750,18 @@ async function runInner(impl) {
             .then(() => { opening = null; });
         return opening;
     };
+    /**
+     * Ask the HMI to show the app's main screen (an app running in the background, on the driver's own press).
+     * Resolves when the HMI took the request; the screen is there once ctx.ui.onVisible says so. The resources
+     * are not updated first, as a tap does: the canvas may have none yet after an autostart.
+     */
+    ctx.requestMain = () => {
+        if (!entryUuids.length) return Promise.reject(new Error('no main entry'));
+        if (ui.isVisible(mainName) && ui.hasFocus(mainName)) return Promise.resolve();
+        const uuid = entryUuids[0];
+        const ready = mapped[uuid] ? Promise.resolve() : ui.rhmi.mapEntryState(uuid, mainState);
+        return ready.then(() => ui.rhmi.openEntryState(uuid));
+    };
     // a tap on the home-screen widget opens the app
     widget.onTap(() => { if (entryUuids[0]) openEntry(entryUuids[0]); });
     app.on('entryPointExecute', (uuid, reason, name) => {

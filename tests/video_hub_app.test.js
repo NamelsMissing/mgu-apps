@@ -256,6 +256,28 @@ async function run() {
         assert.ok(video.playing && video.audioOnly, 'the screen closed: sound only');
         visible = true; hooks.visible('MAIN', true); tick();
         assert.ok(!video.audioOnly && video.playing, 'opened again: the picture');
+        // 0.7.0 (issue #29): holding a track button seeks where the video plays, also with the app not shown
+        const wheelHold = async (what, moved) => {
+            const generation = video.generation;
+            watched.statusSearchSwitch1({operationPushButtonAudioAutomaticTuningSteeringWheel:'SUCHLAUF_ABWAERTS_MENUE_SKIP_LINKS'});
+            await until(() => video.generation !== generation, 3000, what);
+            watched.statusSearchSwitch1({operationPushButtonAudioAutomaticTuningSteeringWheel:'KEINE_AKTION'});
+            moved();
+        };
+        settings.mirror = 'hud';
+        parked(); tick();
+        assert.ok(mirror.active, 'the picture is on the HUD too');
+        visible = false; hooks.visible('MAIN', false);
+        assert.ok(video.playing && !video.audioOnly && mirror.active, 'another app in front: the picture goes on, on the HUD');
+        await until(() => video.position > 0.3, 3000, 'HUD only playback');
+        parked();
+        await wheelHold('a seek with the picture on the HUD only', () => {
+            assert.ok(video.playing && !video.audioOnly && mirror.active, 'the picture stays on the HUD');
+            assert.ok(video.position < 0.3, 'from where it seeked to: ' + video.position);
+        });
+        await until(() => video.frames > 2, 5000, 'frames after the HUD seek');
+        settings.mirror = 'off';
+        visible = true; hooks.visible('MAIN', true); parked(); tick();
         settings.background = 'stop';
         focus = false; hooks.focus(); focus = true;
         assert.strictEqual(video.active, false, 'In the background: Stop playback stops as before 0.5.0');

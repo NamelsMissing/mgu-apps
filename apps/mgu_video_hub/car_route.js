@@ -112,6 +112,7 @@ class AudioRoute {
     }
     async connectRoute(allowed, probe) {
         const rows = await sources(this.signals, this.proxy);
+        this.radioSources = rows.filter(row => /tuner|radio|dab|^fm|^ammedia/i.test(row.name || '')).map(row => row.sourceID);
         const pick = CANDIDATES.find(c => rows.filter(row => row.name === c.source).length === 1);
         if (!pick) throw new Error('AudioManager: ' + CANDIDATES.map(c => c.source).join(' / ') + ' missing or ambiguous');
         if (pick.shared && this.taken) throw new Error('Car audio switched to another source: stop and start the video to take it back');
@@ -158,11 +159,25 @@ class AudioRoute {
         this.owner = {id: response.mainConnectionID, source: source.sourceID, sink: sink.sinkID};
         this.info.connectionID = this.owner.id;
         for (let i = 0; i < 8 && allowed(); i++) {
-            if (await this.check(true)) return allowed() ? pick.device : null;
+            if (await this.check(true)) {
+                this.owner.established = true;
+                this.owner.radioBefore = before.filter(c => connected(c) && c.sinkID === sink.sinkID &&
+                    this.radioSources.includes(c.sourceID)).map(linkId);
+                return allowed() ? pick.device : null;
+            }
             if (i < 7) await this.wait(180);
         }
         if (allowed()) throw new Error('BMW Video Hub audio connection timed out');
         return null;
+    }
+    radioReturned(links) {
+        const owner = this.owner;
+        if (!owner || !owner.established) return false;
+        const radios = links.filter(c => c.sinkID === owner.sink && connected(c) &&
+            c.sourceID !== owner.source && this.radioSources.includes(c.sourceID));
+        const newlyConnected = radios.some(c => !owner.radioBefore.includes(linkId(c)));
+        owner.radioBefore = radios.map(linkId);
+        return newlyConnected;
     }
     async check(starting) {
         const links = await this.links();

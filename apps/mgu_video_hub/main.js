@@ -19,6 +19,9 @@ const { ScreenMirror } = require('./screen_mirror');
 const { AudioRoute } = require('./car_route');
 const carSocket = require('./car_socket');
 const { Picture, LEVEL_MIN, LEVEL_MAX } = require('./picture');
+const { boot } = require('./mode_shortcut');
+const { watchSources } = require('./media_switch');
+const resumeStore = require('./resume');
 const { makeUi, clock, megabytes, PAGE, PAGE_SIZE, W, H } = require('./ui');
 
 const NOTICE_MS = {info:6000, warn:8000, error:10000};
@@ -40,12 +43,16 @@ const END_MODES = ['stop', 'repeat', 'next'];
 const END_LABEL = {stop:'Repeat off', repeat:'Repeat video', next:'Autoplay next'};
 
 mgu.run({
-    async start(ctx) {
+    // The process starts with the head unit (MODE pressed twice); the player only once it is asked for.
+    start(ctx) { boot(ctx, new ParkedGuard(), startPlayer); },
+});
+
+/** guard: the vehicle speed; wheel: the steering wheel's side (mode_shortcut.js boot, its `link`). */
+function startPlayer(ctx, guard, wheel) {
         const log = ctx.log;
         const ui = makeUi(G, kitCanvas);
-        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.6.3');
+        const diagnostics = new Diagnostics(ctx.dataDir, ctx.spec && ctx.spec.version || '0.7.0');
         const record = (level, event, detail) => diagnostics.add(level, event, detail);
-        const guard = new ParkedGuard();
         const links = new LinkStore(ctx.dataDir);
         const uplink = new StoreUplink(ctx.dataDir, log);
         uplink.start();
@@ -79,7 +86,7 @@ mgu.run({
             routeTask(() => route.release()).catch(e => { routeError = e.message; record('WARN', 'audio.car_release_failed', e.message); });
         }
         const video = new VideoBridge(log, {
-            onFrame: (frame, w, h, fps) => mirror.frame(frame, w, h, fps),
+            onFrame: (frame, w, h, fps) => { if (guard.allowed()) mirror.frame(frame, w, h, fps); },
             picture,
             // The Store tools mgu-video-ffmpeg and mgu-video-ytdlp (both installed with Video Hub)
             // after PATH and the app's own data/bin.
@@ -155,27 +162,21 @@ mgu.run({
             record('INFO', 'playback.sound_only', 'reason=' + event);
             return true;
         }
-        ctx.signals.watch('de.bmw.infotainment.vehicle.Vehicle2', '1', {
-            statusCarSpeed2: v => {
-                if (!guard.update(v && v.speedVehicleCentreOfGravity) || guard.allowed()) return;
-                mirror.setActive(false, 'vehicle moving');
-                if (!playbackAllowed()) halt('Playback stopped: the car is moving.', 'safety.playback_stopped');
-            },
-        }, log, {pollMs:2000}).then(s => {
-            if (s && s.error) { log.warn('[VideoHub] speed: ' + s.error); record('WARN', 'vehicle.signal_error', s.error); }
-        }).catch(e => {
-            log.warn('[VideoHub] speed: ' + e.message);
-            record('ERROR', 'vehicle.watch_failed', e.message);
-        });
+        wheel.onError = (event, text) => record('WARN', event, text);
+        wheel.errors.splice(0).forEach(e => wheel.onError(e[0], e[1]));
+        wheel.moving = () => {
+            mirror.setActive(false, 'vehicle moving');
+            if (!playbackAllowed()) halt('Playback stopped: the car is moving.', 'safety.playback_stopped');
+        };
         /*
          * In the background (another app in front, the app's screen closed): Settings > In the background
          * "Keep playing" goes on with the sound, and parked with the cluster / HUD mirror on with the picture
          * there; back in front, the picture returns on the central display where the sound is. "Stop" stops
          * as before 0.5.0.
          */
-        let front = true, pictureBack = false;
+        let front = foreground(), pictureBack = false;
         const keepInBackground = () => ctx.settings.get('background') !== 'stop';
-        const foreground = () => ctx.ui.isVisible('MAIN') && (!ctx.ui.hasFocus || ctx.ui.hasFocus('MAIN'));
+        function foreground() { return ctx.ui.isVisible('MAIN') && (!ctx.ui.hasFocus || ctx.ui.hasFocus('MAIN')); }
         function toBackground(text, event) {
             front = false;
             if (!keepInBackground()) { halt(text, event); return; }
@@ -232,26 +233,64 @@ mgu.run({
             const gpu = ctx.display && ctx.display.gpu;
             return !!(gpu && ctx.display.active('MAIN') && gpu.ready && gpu.native && gpu.info && gpu.info.video);
         }
-        function stop() { video.stop(); lastVideoBind = 0; mirror.setActive(false, 'playback stopped'); releaseCar(); }
+        const resume = resumeStore(ctx.dataDir, log);
+        function stop() {
+            wheel.pending = null;
+            resume.save(video, true);
+            pictureBack = false; video.stop(); lastVideoBind = 0;
+            mirror.setActive(false, 'playback stopped'); releaseCar();
+        }
+        /* ---------------- MODE pressed twice (issue #29): the last video goes on, parked only ---------------- */
+        /** Checked with the housekeeping until the app (or the HUD) is there: wheel.pending comes from mode_shortcut.js. */
+        function resumeOnMode() {
+            if (!wheel.pending) return;
+            if (!guard.allowed() || ctx.ui.isVisible('SETTINGS')) { wheel.pending = null; return; }
+            const done = text => { wheel.pending = null; wheel.report(text); record('INFO', 'player.mode_button', text); };
+            if (wheel.now() >= wheel.pending.until) { done(wheel.pending.hud ? 'The HUD is not ready' : 'The screen is not ready'); return; }
+            const hud = wheel.pending.hud && !foreground();
+            if (hud) {
+                if (!hudEnabled()) { wheel.pending = null; return; }
+                if (!mirror.prepareHud()) return;
+                front = false;
+            } else if (!foreground() || !gpuReady()) return;
+            if (busy() && !video.audioOnly) {
+                page = PAGE.PLAYER;
+                if (video.paused) video.pause();
+                done('Already playing');
+                return;
+            }
+            resume.save(video, true);
+            const saved = resume.read();
+            if (!saved) { done('No video played yet'); say('No video played yet: choose one first.'); return; }
+            if (saved.type === 'local') rescan();
+            const item = entries(saved.type === 'youtube' ? PAGE.YOUTUBE : PAGE.LIBRARY).find(x => x.id === saved.id);
+            if (!item) { done('The last video is not there'); say('The last video is not there (USB stick removed?).', 'warn'); return; }
+            route.taken = false; pictureBack = false;
+            done(begin(sourceOf(item), saved.seconds, hud) ? (hud ? 'On the HUD from ' : 'Goes on from ') + clock(saved.seconds) : 'The video could not start');
+        }
         /** The sound output to use: ALSA without aplay (stock MGU) plays on the car speakers instead. */
         function audioMode() {
             const want = ctx.settings.get('audio');
             if (want === 'alsa' && !video.aplay && carSocket.serviceUp()) return 'car';
             return want === 'car' || want === 'alsa' ? want : 'off';
         }
-        /** Why nothing can be played right now ('' when it can). */
-        function blocked() {
+        const hudEnabled = () => keepInBackground() && ['hud', 'both'].indexOf(ctx.settings.get('mirror')) >= 0;
+        /** Why nothing can be played right now (null when it can). hud: the picture goes to the HUD only. */
+        function blocked(hud) {
+            if (hud && (!guard.allowed() || !hudEnabled() || !mirror.prepareHud())) return {text:'The HUD is not available.', event:'mirror.hud_unavailable', level:'WARN'};
             if (!playbackAllowed()) return {text:guard.hint(), event:'safety.playback_blocked', level:'WARN'};
-            if (!gpuReady()) return {text:'The video renderer is not available. See Connection.', event:'renderer.unavailable', level:'ERROR'};
+            if (!hud && !gpuReady()) return {text:'The video renderer is not available. See Connection.', event:'renderer.unavailable', level:'ERROR'};
             if (!video.ffmpeg) return {text:'ffmpeg is missing on the MGU. See Connection.', event:'decoder.missing', level:'ERROR'};
             return null;
         }
-        function begin(source, seconds) {
-            const why = blocked();
+        function begin(source, seconds, hud) {
+            wheel.pending = null;
+            const why = blocked(hud);
             if (why) { say(why.text, why.level === 'ERROR' ? 'error' : 'warn'); record(why.level, why.event, why.text); return false; }
             record('INFO', 'playback.request', 'source=' + source.type + (source.type === 'youtube' ? ' videoId=' + source.id : '') + ' seek=' + Math.round(seconds || 0));
             current = source;
             video.frameRate = ctx.settings.get('frameRate') === '15' ? '15' : 'auto';
+            selections.reset();
             video.start(source, seconds || 0, decodeWidth(), audioMode());
             origin = source.type === 'youtube' ? PAGE.YOUTUBE : PAGE.LIBRARY;   // where Back leads
             page = PAGE.PLAYER; notice = null; lastVideoBind = 0;
@@ -341,6 +380,7 @@ mgu.run({
             // a YouTube link is looked up first; the checks before every frame make it sound only (halt,
             // background) before anything is shown, or keep its picture for the cluster / HUD (parked)
             video.frameRate = ctx.settings.get('frameRate') === '15' ? '15' : 'auto';
+            selections.reset();
             video.start(source, seconds, decodeWidth(), audio);
             return true;
         }
@@ -388,6 +428,37 @@ mgu.run({
          * sends the enum's names (or numbers); any other value of the same control is the release.
          */
         let trackPress = null;
+        /* ---------------- the driver picks the radio or USB: playback stops (issue #29, by its reporter) ---------------- */
+        // (with Audio output off the car's own source is meant to go on beside the picture)
+        const selections = watchSources(ctx, kind => { if (audioMode() !== 'off') stopForMedia(kind); });
+        // BMW may leave the old tuner / USB selected while Video Hub has the speakers, so picking it again changes
+        // no selection: once a second, is our own route gone, or did the radio come back?
+        let checkingRoute = false, nextRouteCheck = 0;
+        function checkMediaReturn() {
+            const owner = route.owner, generation = video.generation;
+            if (!busy() || !owner || !route.shared || checkingRoute ||
+                (!owner.established && route.info.state !== 'Connected') || Date.now() < nextRouteCheck) return;
+            checkingRoute = true;
+            nextRouteCheck = Date.now() + 1000;
+            routeTask(async () => {
+                if (owner !== route.owner || generation !== video.generation || !busy()) return;
+                const links = await route.links();
+                if (owner !== route.owner || generation !== video.generation || !busy()) return;
+                const own = links.find(c => route.matches(c));
+                const lost = !own || own.connectionState === 4 || own.connectionState === 'CS_DISCONNECTED';
+                if (lost || route.radioReturned(links)) {
+                    stopForMedia(lost ? selections.current() || 'audio route lost' : 'Radio');
+                }
+            }).then(() => { checkingRoute = false; }, () => { checkingRoute = false; });
+        }
+        function stopForMedia(kind) {
+            wheel.pending = null;
+            if (!busy() && !video.retryTimer && !video.ended && !video.child) return;
+            if (trackPress) { clearInterval(trackPress.timer); trackPress = null; }
+            stop();
+            say('Stopped: the car switched to another audio source.');
+            record('INFO', 'playback.media_stop', kind);
+        }
         function trackButton(label, value) {
             const direction = TRACK_DIRECTIONS.get(value);
             if (!direction) {
@@ -437,7 +508,7 @@ mgu.run({
         }, log).then(s => {
             if (s && s.error) record('WARN', 'vehicle.track_buttons', iface.split('.').pop() + ': ' + s.error);
         }).catch(e => record('WARN', 'vehicle.track_buttons', iface.split('.').pop() + ': ' + e.message));
-        watchButton('de.bmw.infotainment.controlelements.SteeringWheelPushButton', 'statusSearchSwitch1', 'operationPushButtonAudioAutomaticTuningSteeringWheel');
+        wheel.track = trackButton;
         watchButton('de.bmw.infotainment.controlelements.CenterStack', 'statusPushButtonSkip', 'statusPushButtonSkip');
         function toggle() {
             // sound only: pause / resume while driving; parked, Play brings the picture back where the sound is
@@ -459,7 +530,11 @@ mgu.run({
             if (!current || !video.playing) return;
             const target = Math.max(0, video.position + delta);
             if (video.duration && target >= video.duration - 1) { say('That is past the end of the video.'); return; }
-            if (video.audioOnly && !playbackAllowed()) { video.startAudioOnly(target, audioMode()); return; }
+            // It goes on the way it plays (issue #29): the sound only while driving or in the background, the picture
+            // on the cluster / HUD while the app itself is not shown. begin() needs the central display.
+            const shown = front && gpuReady();
+            if (video.audioOnly && (!playbackAllowed() || !shown)) { video.startAudioOnly(target, audioMode()); return; }
+            if (!shown && guard.allowed() && mirror.active) { lastVideoBind = 0; video.start(current, target, decodeWidth(), audioMode()); return; }
             begin(current, target);
         }
         function open(next) {
@@ -571,6 +646,7 @@ mgu.run({
             const rows = [
                 {name:'Phone import', state:ready ? 'ok' : phone.error || network.error ? 'bad' : 'wait',
                     value:ready ? link.replace(/^http:\/\//, '').replace(/\/\?t=.*/, '') + '  ·  ready' : blocked},
+                {name:'MODE button', state:wheel.enabled() ? 'ok' : 'off', value:wheel.status},
                 {name:'Vehicle', state:playbackAllowed() ? 'ok' : guard.state() === 'moving' ? 'bad' : 'wait',
                     value:speedStatus()},
                 {name:'Video renderer', state:gpuReady() ? 'ok' : 'bad',
@@ -641,6 +717,7 @@ mgu.run({
                 uplink:{state:uplink.status(), appLease:!!uplink.ownLease()},
                 phone:{serverListening:phone.listening, hasAddress:!!phone.currentHost(), firewallReady:!!network.ready,
                     firewallError:safeText(network.error || phone.error || '')},
+                modeButton:safeText(wheel.status),
                 vehicle:{speedState:speedStatus(), playbackAllowed:playbackAllowed()},
                 mirror:{mode:mirror.mode, active:mirror.active, connected:mirror.ready, targets:safeText(mirror.cr ? mirror.cr.targets : ''),
                     outputs:mirror.rows().map(r => ({name:r.key, state:r.state, value:safeText(r.value)}))},
@@ -691,6 +768,9 @@ mgu.run({
             if (!playbackAllowed()) halt(guard.hint(),
                 guard.fresh() ? 'safety.playback_stopped' : 'safety.signal_stale');
             if (!front && foreground()) front = true;
+            resume.save(video, false);
+            resumeOnMode();
+            checkMediaReturn();
             atEnd();
             if (!front) background(); else backInFront();
             // Cluster / HUD: only while a video plays (or is paused) on the Player page and the car is parked.
@@ -715,5 +795,4 @@ mgu.run({
             const cv = ui.draw(ctx.canvas(W, H), ctx.theme(), m, actions);
             return ctx.ui.image('MAIN_GFX', cv);
         });
-    },
-});
+}
