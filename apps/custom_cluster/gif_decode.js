@@ -11,7 +11,8 @@
  *   - portrait and square GIFs up to 800 x 800 are accepted.
  * Plain Node 8, no native modules.
  */
-const LIMIT = { bytes: 8 * 1024 * 1024, width: 800, height: 800, frames: 240 };
+// 0.10.0: file size and frame count are our own limits (decode time), not the car's.
+const LIMIT = { bytes: 40 * 1024 * 1024, width: 800, height: 800, frames: 480 };
 
 function decodeLzw(data, minBits, count) {
     if (minBits < 2 || minBits > 8) throw new Error('Invalid GIF LZW code size');
@@ -59,13 +60,38 @@ function decodeLzw(data, minBits, count) {
     return out;
 }
 
+/** decodeSteps() run to its end in one go. */
+function decode(buf, onFrame) {
+    const g = decodeSteps(buf, onFrame);
+    let r = g.next();
+    while (!r.done) r = g.next();
+    return r.value;
+}
+/** Structure check without decompressing: { width, height, frames }; throws on a broken file. */
+function probe(buf) {
+    if (buf.length > LIMIT.bytes) throw new Error('GIF is too large (max 40 MB)');
+    if (buf.length < 13 || !/^GIF8[79]a$/.test(buf.toString('ascii', 0, 6))) throw new Error('Not a GIF87a/GIF89a file');
+    const width = buf.readUInt16LE(6), height = buf.readUInt16LE(8);
+    if (!width || !height || width > LIMIT.width || height > LIMIT.height) throw new Error('GIF must be at most ' + LIMIT.width + ' x ' + LIMIT.height + ' pixels');
+    let p = 13 + (buf[10] & 128 ? 3 * (2 << (buf[10] & 7)) : 0), frames = 0;
+    const skip = () => { while (p < buf.length && buf[p]) p += buf[p] + 1; p++; };
+    while (p < buf.length && buf[p] !== 0x3b) {
+        if (buf[p] === 0x21) { p += 2; skip(); }
+        else if (buf[p] === 0x2c) { const f = buf[p + 9]; p += 10 + (f & 128 ? 3 * (2 << (f & 7)) : 0) + 1; skip(); if (p <= buf.length) frames++; }
+        else throw new Error('Unexpected GIF block');
+    }
+    if (!frames) throw new Error('GIF contains no image');
+    return { width, height, frames };
+}
+
 /**
  * decode(buffer, onFrame) -> { width, height, frames, duration }
  * onFrame(rgba Uint8Array (width*height*4, reused between calls), delayMs, index)
  */
-function decode(buf, onFrame) {
+// The same as a generator that pauses after every frame, for work in small slices.
+function* decodeSteps(buf, onFrame) {
     if (!Buffer.isBuffer(buf)) buf = Buffer.from(buf);
-    if (buf.length > LIMIT.bytes) throw new Error('GIF is too large (max 8 MB)');
+    if (buf.length > LIMIT.bytes) throw new Error('GIF is too large (max 40 MB)');
     if (buf.length < 13 || !/^GIF8[79]a$/.test(buf.toString('ascii', 0, 6))) throw new Error('Not a GIF87a/GIF89a file');
     let p = 6;
     const u8 = () => { if (p >= buf.length) throw new Error('Truncated GIF'); return buf[p++]; };
@@ -141,6 +167,7 @@ function decode(buf, onFrame) {
         if (onFrame) onFrame(rgba, gce.delay, frames);
         frames++;
         duration += gce.delay;
+        yield frames;               // the canvas stays as shown until the caller goes on
         if (gce.disposal === 2) {
             for (let y = top; y < top + h; y++) rgba.fill(0, (y * width + left) * 4, (y * width + left + w) * 4);
         } else if (gce.disposal === 3 && saved) rgba.set(saved);
@@ -150,4 +177,4 @@ function decode(buf, onFrame) {
     return { width, height, frames, duration };
 }
 
-module.exports = { decode, LIMIT };
+module.exports = { decode, decodeSteps, probe, LIMIT };

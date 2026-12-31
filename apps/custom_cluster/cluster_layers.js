@@ -10,6 +10,8 @@ const Panels = require('./layout_panels.js');
 const Dials = require('./sixwb_dials.js');
 const FSeries = require('./fseries_dials.js');
 const { CentreLayer, rpmFraction, fullRpm } = require('./centre_layer.js');
+const { TileLayer } = require('./centre_tiles.js');
+const { HOLD_RPM } = require('./centre_motion.js');
 const { VehicleState } = require('./vehicle_state.js');
 const INTRO_LAB = false;   // see startShow(): intro disabled after the 0.7.1 KOMBI restart
 const ANIM_MS = 33;   // ~30 Hz: intro clock and gauge easing, only while shown
@@ -140,6 +142,12 @@ class ClusterLayers {
         this.centreSource = null;     // () => CentreMedia cache entry or null
         this.centreError = '';
         this.centreFailedKey = '';
+        this.centreFault = null;      // fn(reason): the renderer could not take the animation
+        this.centreSince = 0;
+        this.centreFailedAt = 0;
+        this.centreRetries = 0;
+        this.rpmTimes = [];           // arrival of changed engine speeds, for the diagnostics
+        this.lastRpmAt = 0;
         this.extra = {};              // fuelL (KombiIF), not part of the speed/RPM freshness
         this.vehicle = new VehicleState(log);
         this.quarantine = '';
@@ -184,6 +192,10 @@ class ClusterLayers {
                 this.panelLayerState = state;
                 this.panelLayerReason = reason || '';
                 this.log.info('panel layer ' + state + (reason ? ': ' + reason : ''));
+                if (state === 'error' && this.centre && ref === this.centre.layerRef()) {
+                    this.centreRefused(reason || 'layer error');
+                    return;
+                }
                 if (state === 'error' && this.armedUntil) {
                     this.disarm('Panel layer error: ' + (reason || 'unknown'));
                     return;
@@ -206,6 +218,8 @@ class ClusterLayers {
                 // layers were shown (a KOMBI restart, seen in 0.7.1 with the intro).
                 // Release at once and keep the automatic mode off for this run.
                 if (state === 'unavailable' && (this.panelRef || this.armedUntil)) {
+                    // A KOMBI restart soon after a new animation: the next start uses a smaller one.
+                    if (this.centre && Date.now() - this.centreSince < 30000 && this.centreFault) this.centreFault('KOMBI restarted', true);
                     this.kombiFault = new Date().toISOString().slice(11, 19) + ' ' + (reason || 'target unavailable');
                     this.autoSuppressed = true;
                     this.log.warn('KOMBI display service lost during custom layout: ' + this.kombiFault);
@@ -265,6 +279,7 @@ class ClusterLayers {
             this.tracePanel('renderer refused ' + op + ' ref=' + ref + ': ' + reason);
             this.lastRefusal = op + ' ref=' + ref + ': ' + reason;
             this.log.warn('cluster ' + this.lastRefusal);
+            if (this.centre && this.centre.refs.indexOf(ref) >= 0) { this.centreRefused(reason); return; }
             if (this.armedUntil && this.panelRefs.indexOf(ref) >= 0)
                 this.disarm('Renderer refused owned layer: ' + this.lastRefusal);
         });
@@ -365,7 +380,7 @@ class ClusterLayers {
                  previous.cycleSeconds !== options.cycleSeconds ||
                  previous.coverOriginal !== options.coverOriginal || previous.centreView !== options.centreView ||
                  previous.centreMotion !== options.centreMotion || previous.centreAnim !== options.centreAnim ||
-                 previous.centreFollow !== options.centreFollow ||
+                 previous.centreFollow !== options.centreFollow || previous.centreBlend !== options.centreBlend ||
                  previous.centreGlow !== options.centreGlow || previous.tankLitres !== options.tankLitres ||
                  ((previous.rpm || {}).max !== (options.rpm || {}).max) ||
                  [1,2,3,4,5,6,7,8,9,10,11,12].some(n => previous['ambient' + n] !== options['ambient' + n]))))
@@ -398,8 +413,13 @@ class ClusterLayers {
                 return; // never accept a fresh RPM paired with a stale speed
             }
         }
+        if (d.receivedAt ? d.receivedAt.rpm !== this.lastRpmAt : d.rpm !== this.data.rpm) {
+            this.lastRpmAt = d.receivedAt ? d.receivedAt.rpm : 0;
+            this.rpmTimes.push(Date.now()); if (this.rpmTimes.length > 130) this.rpmTimes.shift();
+        }
         this.data = d;
         this.lastSample = Date.now();
+        this.steer();
         this.apply();
     }
     // Gear selection can change without an rpm/speed notification. Observe it
@@ -648,9 +668,36 @@ class ClusterLayers {
         if (sweepAt && this.motion) this.motion.sweep(sweepAt);
         this.startAnimation();
     }
+    /** 0.10.0: needles get their new target with the sample, not with the next 250 ms readout. */
+    steer() {
+        if (!this.motion || !this.panelRef) return;
+        const d = this.data, m = this.motion;
+        if (this.fseriesParts) this.fseriesParts.dials.forEach(p => m.setTarget(p.needle, FSeries.fraction(p.dial, d)));
+        else if (this.activeTestMode === 'sixwb_dials') this.dialNeedles.forEach(n => m.setTarget(n.ref, d[n.pos.key] / n.pos.max));
+        else this.layoutParts.forEach(p => { if (p.progress) m.setTarget(p.progress, Panels.fraction(p.layout, p.side, d[p.side.key])); });
+    }
+    /** Engine speed the rev counter's needle shows right now (eased, without the start-up sweep), or null. */
+    needleRpm() {
+        if (!this.motion || !this.fseriesParts) return null;
+        const p = this.fseriesParts.dials.find(x => x.dial.key === 'rpm'), f = p && this.motion.value(p.needle);
+        return typeof f === 'number' && f < 1 ? f * p.dial.max : null;
+    }
+    /** Position of the centre animation: engine speed source and easing (setting centreSmooth). */
+    centreInput() {
+        if (this.options.centreFollow === 'time') return { fraction: null };
+        const o = this.options, mode = o.centreSmooth, needle = mode === 'direct' || mode === 'soft' ? null : this.needleRpm();
+        const span = Math.max(100, fullRpm(o.centreFullRpm, o.rpm) - 900);
+        return { fraction: rpmFraction(needle === null ? this.data.rpm : needle, o.rpm, o.centreFullRpm), band: HOLD_RPM / span,
+            tau: mode === 'direct' ? 45 : mode === 'soft' ? 220 : needle === null ? 110 : 30 };
+    }
+    /** Can the connected cluster-render draw ETC2 tiles? null while not connected. */
+    centreCaps() { return this.ready ? !!this.cr.samplers : null; }
     startAnimation() {
         if (this.animTimer) return;
-        this.animTimer = setInterval(() => this.tickAnimation(Date.now()), ANIM_MS);
+        // cluster-render hands changes to the KOMBI 30 times a second. Twice as many steps here
+        // mean each of those carries a position at most 16 ms old, instead of beating against it.
+        this.animMs = this.centre && this.centre.meta && this.options.centreHz !== 30 ? 16 : ANIM_MS;
+        this.animTimer = setInterval(() => this.tickAnimation(Date.now()), this.animMs);
         if (this.animTimer.unref) this.animTimer.unref();
     }
     stopAnimation() {
@@ -675,9 +722,8 @@ class ClusterLayers {
                     this.tracePanel('start-up intro finished; layer dropped');
                 } else this.cr.uniform(this.introRef, 'u_t', [Math.round(ms) / 1000]);
             }
-            if (this.motion) this.motion.tick(now);
-            if (this.centre) this.centre.tick(now, this.centrePlayMode(),
-                this.options.centreFollow === 'time' ? null : rpmFraction(this.data.rpm, this.options.rpm, this.options.centreFullRpm));
+            if (this.motion && now - this.motion.last >= ANIM_MS - 6) this.motion.tick(now);      // needles: 30 a second as before
+            if (this.centre) { const i = this.centreInput(); this.centre.tick(now, this.centrePlayMode(), i.fraction, i); }
         } catch (e) {
             this.disarm('Animation failed: ' + String(e && e.message || e));
         }
@@ -701,22 +747,30 @@ class ClusterLayers {
         let entry = null;
         try { entry = this.centreSource(); } catch (e) { this.centreError = String(e && e.message || e); return; }
         if (!entry || !entry.atlas) return;
+        if (entry.hq && !this.centreCaps()) return;       // main.js then loads the small atlas
         if (this.centre && this.centre.entry.key === entry.key) return;
-        if (this.centreFailedKey === entry.key) return;
+        if (this.centreFailedKey === entry.key) {
+            // Another app may have given memory back meanwhile: a few more tries, half a minute apart.
+            if (!/memory/.test(this.centreError) || this.centreRetries >= 5 || Date.now() - this.centreFailedAt < 30000) return;
+            this.centreRetries++;
+        } else this.centreRetries = 0;
         if (this.centre) this.removeCentre('animation changed');
         const refs = [];
         try {
             const box = FSeries.CENTRE;
-            this.centre = new CentreLayer(this.cr, this.activePanelTarget, box, entry, accent || this.layoutAccent,
-                { glow: this.options.centreGlow !== false }, (ref, what) => {
+            this.centre = new (entry.hq ? TileLayer : CentreLayer)(this.cr, this.activePanelTarget, box, entry, accent || this.layoutAccent,
+                { glow: this.options.centreGlow !== false, blend: this.options.centreBlend }, (ref, what) => {
                     refs.push(ref);
                     if (what === 'layer') this.panelRefs.push(ref); else this.assetRefs.push(ref);
                 }, 1);
             this.cr.set(this.centre.layerRef(), { visible: true });
             this.centreError = '';
+            this.centreSince = Date.now();
+            if (this.animTimer) { clearInterval(this.animTimer); this.animTimer = null; this.startAnimation(); }
+            const m = entry.meta;
             this.tracePanel('centre animation: ' + entry.name + ', ' + entry.atlas.frames + ' frames ' +
-                entry.atlas.width + 'x' + entry.atlas.height + ', atlas ' + entry.atlas.atlasW + 'x' + entry.atlas.atlasH +
-                ' r8 (' + Math.round(entry.atlas.atlasW * entry.atlas.atlasH / 1024) + ' KB once)');
+                entry.atlas.width + 'x' + entry.atlas.height + (m ? ', ' + m.pages.length + ' ETC2 atlases' + (m.exact ? ' + lossless page' : '') + ', ' + (m.memory / 1e6).toFixed(1) + ' MB, profile ' + entry.profile :
+                ', atlas ' + entry.atlas.atlasW + 'x' + entry.atlas.atlasH + ' r8 (' + Math.round(entry.atlas.atlasW * entry.atlas.atlasH / 1024) + ' KB once)'));
         } catch (e) {
             this.centreError = String(e && e.message || e);
             this.centreFailedKey = entry.key;
@@ -727,6 +781,15 @@ class ClusterLayers {
             this.assetRefs = this.assetRefs.filter(r => assets.indexOf(r) < 0);
             layers.concat(assets).forEach(r => this.cr.drop(r));
         }
+    }
+    /** The renderer refused a texture or the layer of the animation: only the centre goes, the dials stay. */
+    centreRefused(reason) {
+        const key = this.centre ? this.centre.entry.key : '';
+        this.removeCentre('refused: ' + reason);
+        this.centreFailedKey = key;
+        this.centreFailedAt = Date.now();
+        this.centreError = String(reason || 'refused');
+        if (this.centreFault) this.centreFault(this.centreError, false);
     }
     removeCentre(why) {
         const c = this.centre;
@@ -967,6 +1030,10 @@ class ClusterLayers {
             centreFollow: this.options.centreFollow === 'time' ? 'time' : 'rpm',
             centreFullRpm: fullRpm(this.options.centreFullRpm, this.options.rpm),
             centreError: this.centreError, assetRefs: this.assetRefs.slice(),
+            centreMeta: this.centre && this.centre.meta || null, centreProfile: this.centre && this.centre.entry.profile || '',
+            centrePos: this.centre && this.centre.meta ? Math.round(this.centre.pos * 100) / 100 : this.centre ? this.centre.frame : null,
+            centreRate: this.centre && this.centre.rate ? this.centre.rate(Date.now()) : null, centreBlending: !!(this.centre && this.centre.blending && this.centre.blending()),
+            rpmRate: this.rpmTimes.filter(t => Date.now() - t < 1000).length,
             vehicleState: this.vehicle.text(), vehicleHold: this.vehicle.hold(), quarantine: this.quarantine,
             rpmMax: (this.options.rpm && this.options.rpm.max) || null,
             testGuard: this.testGuard(),

@@ -33,6 +33,8 @@ class GaugeMotion {
         const f = clamp01(fraction);
         this.channels.push({ ref, target: f, shown: f, sent: f });
     }
+    /** What a channel shows now: eased, without the sweep. */
+    value(ref) { const c = this.channels.find((x) => x.ref === ref); return c ? c.shown : null; }
     setTarget(ref, fraction) {
         const c = this.channels.find((x) => x.ref === ref);
         if (c && typeof fraction === 'number' && Number.isFinite(fraction)) c.target = clamp01(fraction);

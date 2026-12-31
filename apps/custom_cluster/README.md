@@ -1,4 +1,54 @@
-# Custom Cluster 0.9.2 — BMW G21 / MGU iDrive 7
+# Custom Cluster 0.10.0 — BMW G21 / MGU iDrive 7
+
+
+## 0.10.0 — centre animation at full resolution
+
+Until 0.9.2 all frames shared one 2048 × 1024 atlas of palette numbers. 96 frames of 396 × 518 pixels did not fit: they were shrunk and three of four frames were left out. Now the picture is drawn pixel for pixel, with all 96 frames.
+
+**What limits it, and where that comes from** (source of cluster-render 0.11.8, not guesses):
+
+| Limit | Value | Kind |
+| --- | --- | --- |
+| One atlas 2048 × 1024, 8 MB file, 240 frames, 64 % minimum size | — | our own, removed or raised (40 MB GIF, 80 MB APNG, 480 frames read, 240 stored) |
+| Texture | 2048 × 2048, one message ≤ 5.5 MB | cluster-render (the size of the KOMBI GPU itself is unknown) |
+| Pixel memory | 16 MB for **all** apps; palette and RGBA textures count twice, ETC2 once | cluster-render |
+| Textures | 16 per app, 32 in all; 8 per shader guaranteed by GLSL ES 1.00 | cluster-render / OpenGL ES |
+| Upload | 5500 KB/s at most, less when the link struggles | cluster-render |
+| Changes on the display | 30 a second (`fps = 30` in cluster-render.conf) | cluster-render, not our app |
+| Engine speed | on change, plus a read every 3 s; the rate in the car is not known, the new page shows it | car |
+
+**How it works now**
+- Each frame is cut into 16 × 16 tiles, each different tile is stored once. Still parts (face, legs) cost nothing per frame, empty ones nothing at all, and nothing can shift.
+- Tiles are ETC2 RGBA: 1 byte a pixel with 8 bit transparency, half of what the palette texture cost. Up to five atlases. ETC2 slightly changes colours; tiles that never change are kept lossless as far as the budget allows.
+- An index texture tells the shader which tile lies where. Everything is uploaded once; while the engine speed changes one small message goes out, at a steady speed none.
+- Drawn 1:1 when the picture is between 80 and 100 % of the area (520 × 540), otherwise resampled once (antialiased bicubic, premultiplied). GIF contours, which can only be on or off, get a soft edge. Small pixel art keeps hard pixels.
+- Decoding and compressing run in a child process and are kept in `data/centre-cache` (four files). The first time takes a while (a Raspberry Pi: about 35 s for 96 frames), after that it loads at once. The page shows the progress.
+- **PNG and APNG** are read too, with their real 8 bit transparency and full colours.
+
+**Movement**
+- The picture takes its position from the eased rev-counter needle, so both move together; the needles now get a new target with every sample instead of every 250 ms.
+- At a steady speed it rests on a whole frame. A wander of ± 20 rpm does not move it.
+- Neighbouring frames are mixed (after decoding, premultiplied) only when the picture moves 2.5 pixels or less per frame. With 48 and 12 test frames the mix showed double contours, so there the nearest frame is drawn.
+
+**New settings** (group *Centre animation*): *Animation quality* (Automatic, Performance 3 MB, Balanced 5 MB, High 7.5 MB, Maximum 9.5 MB), *Animation smoothing* (With the needle, Direct, Soft), *Mix neighbouring frames* (Automatic, Always, Never). **Diagnostics → Animation** shows original and used size and frames, atlases, memory, position, engine speed, update rates, what was reduced and why.
+
+**When memory is short:** nearly equal tiles are shared, then frames above 96 are left out evenly, then the size is reduced. If cluster-render refuses the textures, only the centre goes, the dials stay, and the next profile that is really smaller is loaded. If the KOMBI restarts within 30 s of a new animation, a smaller profile is used from then on until *Animation quality* is changed. An old cluster-render without ETC2 (before 0.8.1) gets the small atlas as before; update it in the MGU Store.
+
+**Measured** (drawn test figure 396 × 518, hem, folds and hair move; Automatic):
+
+| Frames | 0.9.2 | 0.10.0 | Memory |
+| --- | --- | --- | --- |
+| 12 | 329 × 416, 12 frames | 396 × 501, 12 frames | 1.8 MB |
+| 48 | 213 × 270, 24 frames | 396 × 501, 48 frames | 4.5 MB |
+| 96 | 213 × 270, 24 frames | 396 × 501, 96 frames | 7.7 MB |
+| 120 | 213 × 270, 24 frames | 396 × 501, 120 frames | 8.5 MB |
+| 180 | — | 396 × 501, 137 of 180 frames | 9.4 MB |
+| 240 | refused (file above 8 MB) | 396 × 501, 139 of 240 frames | 9.5 MB |
+
+A film-like picture in which everything changes in every frame needs more and is reduced sooner.
+
+**Verified here:** unit tests with 12 to 240 frames, disposal methods, local palettes, APNG, engine speed scenarios, 20 changes in a row without leftovers; the whole app under Node 8.17 against a stand-in for cluster-render with its memory rules; the shader and the ETC2 textures drawn by Mesa. **Not verified on the car:** the KOMBI's GPU with this shader and up to 9.5 MB of textures, loading time, memory other apps use, the rate of the engine speed signal, child process and preparation time on the MGU. ETC2 atlases of 2048 × 2048 on an iDrive 7 KOMBI are reported working by cluster-render's author (TEST-ETC2.md). Try it parked first.
+
 
 
 ## 0.9.2 — choose the engine speed for 100 % of the animation

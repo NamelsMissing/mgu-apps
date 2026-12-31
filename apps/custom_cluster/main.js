@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Custom Cluster 0.9.2 - KOMBI-only test control and lightweight main status page.
+ * Custom Cluster 0.10.0 - KOMBI-only test control and lightweight main status page.
  * Stock is the default. Real values only can reach cluster-render; emulator
  * and demo values stay exclusively on the centre-screen preview.
  */
@@ -15,7 +15,7 @@ const { LiveLog } = require('./live_log.js');
 const { renderMainPage } = require('./main_page.js');
 const DRIVE_NAMES = { comfort: 'Comfort', sport: 'Sport', eco: 'ECO PRO', adaptive: 'Adaptive', unknown: 'unknown', unavailable: 'not available' };
 const { BackgroundStatus } = require('./background_status.js');
-const { CentreMedia } = require('./centre_media.js');
+const { CentreMedia, PROFILES, profileFor } = require('./centre_media.js');
 const { resolveRpm, RpmLearner } = require('./rpm_scale.js');
 const CENTRE_VIEWS = ['auto', 'map', 'animation', 'closed'];
 const RPM_DEFAULT = { sixwb: 5000, fseries: 5000 };   // the layouts' own diesel scale; others 6000
@@ -70,6 +70,21 @@ mgu.run({
         const media = new CentreMedia({ dataDir: ctx.dataDir, log });
         let mediaEntry = null, mediaLoading = false, mediaWanted = '', mediaNotice = '';
         cluster.setCentreSource(() => mediaEntry);
+        // 0.10.0: quality steps down by itself when the renderer cannot take the animation.
+        let qualityDrop = 0, qualityWhy = '', mediaAsked = '';
+        const guardFile = ctx.dataDir + '/centre-guard.json';
+        try { const g = JSON.parse(require('fs').readFileSync(guardFile, 'utf8')); if (g.drop > 0 && g.drop < 4) { qualityDrop = g.drop; qualityWhy = g.why; } } catch (_) {}
+        cluster.centreFault = (why, keep) => {
+            // The next profile that is really smaller than what was refused.
+            const size = mediaEntry && mediaEntry.meta ? mediaEntry.meta.memory * 0.9 : Infinity, choice = settings.get('centreQuality') || 'auto';
+            let next = qualityDrop + 1;
+            while (profileFor(choice, next) && PROFILES[profileFor(choice, next)].budget >= size) next++;
+            if (!profileFor(choice, next)) { qualityWhy = why + ' (no smaller profile, tried again later)'; return; }
+            qualityDrop = next; qualityWhy = why;
+            journal.write('CENTRE quality one step down: ' + why);
+            if (keep) { try { require('fs').writeFileSync(guardFile, JSON.stringify({ drop: qualityDrop, why, at: new Date().toISOString() })); } catch (_) {} }
+        };
+        function centreProfile() { return profileFor(settings.get('centreQuality') || 'auto', qualityDrop) || 'performance'; }
         const background = new BackgroundStatus({ dir: ctx.dataDir, file: 'custom-cluster-background.json',
             version: (ctx.spec && ctx.spec.version) || '', startReason: ctx.app && ctx.app.startReason });
         let qrReport = null, qrPage = 0, qrMatrix = null, qrError = '', qrNotice = '';
@@ -115,7 +130,7 @@ mgu.run({
                 ui.text('BTN_LOG', 'Latest');
                 return;
             }
-            ui.text('BTN_LOG', 'Live Logs');
+            ui.text('BTN_LOG', currentPage === 'DIAGNOSTICS' ? 'Animation' : 'Live Logs');
             ui.text('BTN_TEST', currentPage === 'DIAGNOSTICS' ? 'Restore BMW' :
                 currentPage === 'MAIN' ?
                     'Test KOMBI' :
@@ -157,9 +172,26 @@ mgu.run({
         /** Decode the chosen GIF off the 250 ms loop; the KOMBI layer picks it up when ready. */
         function loadMedia(why) {
             if (!centreWanted()) { mediaWanted = ''; return; }
-            const want = String(settings.get('centreAnim') || 'own') + '|' + (settings.get('centreRotate') ? media.rotation : 0);
-            if (mediaLoading || (mediaEntry && want === mediaWanted && why !== 'usb')) return;
-            mediaLoading = true;
+            const legacy = cluster.centreCaps && cluster.centreCaps() === false, profile = legacy ? 'legacy' : centreProfile();
+            const want = String(settings.get('centreAnim') || 'own') + '|' + (settings.get('centreRotate') ? media.rotation : 0) + '|' + profile;
+            if (why !== 'usb' && want === mediaAsked && (mediaLoading || mediaEntry || mediaWanted === want)) return;
+            mediaAsked = want; mediaLoading = true;
+            if (!legacy) {
+                // Decoded and compressed in a child process; the KOMBI keeps the old picture until it is ready.
+                media.prepare(String(settings.get('centreAnim') || 'own'), !!settings.get('centreRotate'), profile).then((entry) => {
+                    if (!entry || mediaAsked !== want) return;
+                    mediaEntry = entry; mediaWanted = want; mediaLoading = false;
+                    mediaNotice = media.error ? 'Centre: ' + media.error : '';
+                    journal.write('CENTRE ' + media.status + ' profile=' + profile + ' MB=' + (entry.meta.memory / 1e6).toFixed(1) + (media.error ? ' | ' + media.error : '') + ' (' + why + ')');
+                }).catch((e) => {
+                    if (mediaAsked !== want) return;
+                    mediaLoading = false; mediaWanted = want;
+                    mediaNotice = 'Centre animation failed: ' + String(e && e.message || e);
+                    journal.write('CENTRE FAILED ' + mediaNotice);
+                });
+                return;
+            }
+            media.cancel();
             setTimeout(() => {
                 try {
                     mediaEntry = media.load(String(settings.get('centreAnim') || 'own'), !!settings.get('centreRotate'));
@@ -193,6 +225,9 @@ mgu.run({
                 centreFollow: settings.get('centreFollow') === 'time' ? 'time' : 'rpm',
                 centreFullRpm: String(settings.get('centreFullRpm') || 'auto'),
                 centreGlow: settings.get('centreGlow') !== false,
+                centreSmooth: ['direct', 'soft'].indexOf(settings.get('centreSmooth')) >= 0 ? settings.get('centreSmooth') : 'needle',
+                centreBlend: ['on', 'off'].indexOf(settings.get('centreBlend')) >= 0 ? settings.get('centreBlend') : 'auto',
+                centreHz: PROFILES[centreProfile()].hz,
                 tankLitres: Number(settings.get('tankLitres')) || 59,
                 rpm: rpmScale(),
                 intro: 'off', // 0.7.2: disabled after the KOMBI restart in 0.7.1
@@ -202,7 +237,12 @@ mgu.run({
             loadMedia('settings');
         }
         syncSettings();
+        let qualityChoice = settings.get('centreQuality');
         settings.onChange(() => {
+            if (settings.get('centreQuality') !== qualityChoice) {     // a new choice starts without old step-downs
+                qualityChoice = settings.get('centreQuality'); qualityDrop = 0; qualityWhy = '';
+                try { require('fs').unlinkSync(guardFile); } catch (_) {}
+            }
             syncSettings();
             updateButtons();
             journal.write('Settings: layout=' + settings.get('layout') +
@@ -366,6 +406,7 @@ mgu.run({
         });
         ui.onClick('BTN_LOG', () => {
             if (currentPage === 'LIVE_LOGS') return liveLog.latest();
+            if (currentPage === 'DIAGNOSTICS') return showPage('ANIMATION');
             cluster.pollStatus(true);
             return showPage('LIVE_LOGS');
         });
@@ -399,6 +440,7 @@ mgu.run({
         let lastUsbScan = 0, wasShown = false;
         const cleanup = setInterval(() => {
             const tickNow = Date.now();
+            if (centreWanted()) loadMedia('profile');      // renderer (dis)connected, quality stepped down
             if (centreWanted() && settings.get('centreAnim') === 'own' && tickNow - lastUsbScan >= 20000) {
                 lastUsbScan = tickNow;
                 try {
@@ -427,7 +469,7 @@ mgu.run({
                 lastJournalStateAt = now;
                 const st = cluster.status();
                 journal.write('STATE layout=' + st.layout + ' selector=' + st.gearPosition +
-                    ' speed=' + st.speedKmh + ' rpm=' + st.engineRpm +
+                    ' speed=' + st.speedKmh + ' rpm=' + st.engineRpm + ' rpmRate=' + st.rpmRate + (st.centreShown ? ' centre=' + st.centrePos + '/' + st.centreFrames + ' sent=' + st.centreRate : '') +
                     ' sampleAge=' + st.sampleAgeSeconds + 's speedAge=' + st.speedAgeSeconds +
                     's rpmAge=' + st.rpmAgeSeconds + 's guard=' + st.testGuard +
                     ' panel=' + st.panelActive + ' layer=' + st.panelLayer +
@@ -436,12 +478,13 @@ mgu.run({
         }, 250);
         process.once('exit', () => {
             journal.write('App process closing');
-            clearInterval(cleanup); cluster.close();
+            clearInterval(cleanup); media.cancel(); cluster.close();
         });
         // MainApp's shutdown: release our KOMBI layers first, so nothing is left for a replay.
         if (typeof ctx.onShutdown === 'function') ctx.onShutdown(() => new Promise((resolve) => {
             journal.write('Shutdown requested: releasing KOMBI layers');
             clearInterval(cleanup);
+            media.cancel();
             try { cluster.close(); } catch (_) {}
             setTimeout(resolve, 300);
         }));
@@ -497,6 +540,37 @@ mgu.run({
             return ui.image(target, cv);
         }
 
+        /** 0.10.0: what the centre animation really does (Diagnostics -> Animation). */
+        function renderAnimation(target) {
+            const t = ctx.theme(), cv = ctx.canvas(1600, 520).clear(t.bg), st = cluster.status();
+            const e = mediaEntry, m = e && e.meta, choice = settings.get('centreQuality') || 'auto';
+            G.frame(cv, t, ['Custom Cluster', 'Animation'], 0, [{ text: st.centreShown ? 'IN KOMBI' : 'NOT SHOWN' }]);
+            const rows = m ? [
+                ['File', e.name + '  (' + e.source + ', ' + m.source.type + (m.source.alpha ? ', soft transparency' : '') + ')'],
+                ['Original', m.source.width + ' x ' + m.source.height + ' px, figure ' + m.source.cropW + ' x ' + m.source.cropH + ', ' + m.sourceFrames + ' frames'],
+                ['Stored / drawn', m.width + ' x ' + m.height + ' px  /  ' + m.showW + ' x ' + m.showH + ' KOMBI pixels' + (m.width === m.showW ? ' (1:1)' : ' (scaled by the GPU)')],
+                ['Frames used', m.frames + ' of ' + m.sourceFrames + '  -  ' + (st.centreShown ? (st.centreBlending ? 'neighbours mixed' : 'nearest frame') : 'movement ' + m.move + ' px per frame')],
+                ['Method', 'ETC2 tiles ' + m.size + ' px, ' + m.pages.length + ' atlas(es)' + (m.exact ? ' + lossless page' : '') + ', ' + m.tiles + ' of ' + m.tilesTotal + ' tiles stored'],
+                ['Memory', (m.memory / 1e6).toFixed(1) + ' MB of ' + (m.budget / 1e6).toFixed(1) + ' MB allowed (renderer: 16.8 MB for all apps)'],
+                ['Quality', (PROFILES[choice] || PROFILES.auto).name + (PROFILES[e.profile] && e.profile !== choice ? ' -> ' + PROFILES[e.profile].name : '') + (qualityWhy ? '  (' + qualityWhy + ')' : '')],
+                ['Position', 'frame ' + (st.centrePos === null ? '-' : st.centrePos) + ' / ' + (m.frames - 1) + '   at ' + (st.engineRpm === null ? '-' : Math.round(st.engineRpm)) + ' rpm, 100 % from ' + st.centreFullRpm + ' rpm'],
+                ['Updates / s', 'engine speed ' + st.rpmRate + '  -  sent ' + (st.centreRate === null ? '-' : st.centreRate) + '  -  renderer passes on at most 30'],
+                ['Reduced by', m.notes.length ? m.notes.join('; ') : 'nothing'],
+            ] : [
+                ['File', e ? e.name + '  (' + e.source + ')' : mediaLoading ? 'preparing ' + Math.round(100 * media.progress) + ' %' : 'none'],
+                ['Method', e ? 'small palette atlas: cluster-render without ETC2 support, update it in the MGU Store' : '-'],
+                ['Stored', e ? e.atlas.width + ' x ' + e.atlas.height + ' px, ' + e.atlas.frames + ' of ' + e.atlas.sourceFrames + ' frames' : '-'],
+            ];
+            rows.push(['Fallback', st.centreError || media.error || 'none']);
+            rows.forEach((r, i) => {
+                const warn = (r[0] === 'Fallback' && r[1] !== 'none') || (r[0] === 'Reduced by' && r[1] !== 'nothing');
+                cv.text(r[0], 48, 92 + i * 35, 21, t.dim, { literal: true });
+                cv.text(String(r[1]).slice(0, 118), 250, 92 + i * 35, 21, warn ? t.warn : t.text, { literal: true });
+            });
+            if (mediaLoading && e) cv.text('Preparing the next animation ... ' + Math.round(100 * media.progress) + ' %', 48, 500, 18, t.warn, { literal: true });
+            return ui.image(target, cv);
+        }
+
         function renderDiagnostics(target) {
             const t = ctx.theme();
             const cv = ctx.canvas(1600, 520).clear(t.bg);
@@ -544,6 +618,7 @@ mgu.run({
         ctx.loop('MAIN', 2, async () => {
             try {
                 if (currentPage === 'DIAGNOSTICS') return await renderDiagnostics('MAIN_GFX');
+                if (currentPage === 'ANIMATION') return await renderAnimation('MAIN_GFX');
                 if (currentPage === 'QR_REPORT') return await renderQr('MAIN_GFX');
                 if (currentPage === 'LIVE_LOGS') return await renderLiveLogs('MAIN_GFX');
                 const t=ctx.theme(),st=cluster.status();
@@ -559,7 +634,7 @@ mgu.run({
                     fuelL:previewData&&previewData.demo?42:cluster.extra.fuelL});
                 const rpm=rpmScale();
                 renderMainPage(cv,t,G,{st,layout,accentHex:color,data,waze:'Maps app: '+waze.status,cover:settings.get('coverOriginal')!==false,centreView:centreView(),
-                    rpm,tankLitres:Number(settings.get('tankLitres'))||59,centre:{wanted:centreWanted(),loading:mediaLoading,status:media.status,error:media.error,notice:mediaNotice,lastImport:media.lastImport,
+                    rpm,tankLitres:Number(settings.get('tankLitres'))||59,centre:{wanted:centreWanted(),loading:mediaLoading&&!mediaEntry,progress:media.progress,status:mediaLoading&&mediaEntry?'preparing '+Math.round(100*media.progress)+' %':media.status,error:media.error,notice:mediaNotice,lastImport:media.lastImport,
                         full:st.centreFollow==='rpm'?'100 % from '+st.centreFullRpm+' rpm'+(String(settings.get('centreFullRpm')||'auto')==='auto'?' (auto)':''):''},
                     colorSource:settings.get('colorMode')==='ambient'?['Ambient light',ambientName]:
                         settings.get('colorMode')==='drive'?['Driving mode',DRIVE_NAMES[driveModeName]||driveModeName]:
